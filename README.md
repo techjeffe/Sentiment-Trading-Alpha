@@ -171,6 +171,14 @@ docker compose up --build
 #### Remote access (Tailscale)
 By default Docker only listens on `127.0.0.1`, so the app is reachable from the machine running it. The app adds its admin token to every request itself, so anyone who can open the dashboard has full admin access. Only expose it on a network you trust. To use it from other devices on your tailnet, pick one:
 - **`tailscale serve` (recommended):** run `tailscale serve --bg 3000` on the Docker host. No config changes, and you get HTTPS on your `*.ts.net` name.
+- **Dedicated `sta` node (Docker sidecar):** `docker compose --profile tailscale up -d` adds a Tailscale container named `sta` that forwards port 80 to the dashboard, so it's reachable at `http://sta` from any device on your tailnet (traffic is WireGuard-encrypted). No auth key: on first start run `docker compose --profile tailscale logs ts`, open the login URL and approve it **within 60 seconds** (the container restarts with a fresh URL after that), or log in once without a timeout:
+  ```
+  docker compose --profile tailscale stop ts
+  docker run -d --name sta-login -v <project>_ts-state:/var/lib/tailscale --entrypoint sh tailscale/tailscale:stable -c "tailscaled --statedir=/var/lib/tailscale --tun=userspace-networking --socket=/tmp/ts.sock >/dev/null 2>&1 & sleep 4; tailscale --socket=/tmp/ts.sock up --hostname=sta --accept-dns=false; sleep 3"
+  docker logs sta-login   # open the URL, approve, then: docker rm -f sta-login
+  docker compose --profile tailscale up -d
+  ```
+  Everyone on your tailnet who can reach `sta` gets full admin, so restrict it with Tailscale ACLs.
 - **Bind to your Tailscale IP:** set `BIND_ADDR=100.x.y.z` in `.env` and run `docker compose up -d`. Don't use `0.0.0.0` unless you've added your own authentication.
 
 ---
