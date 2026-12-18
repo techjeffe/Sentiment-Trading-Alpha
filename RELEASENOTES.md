@@ -1,5 +1,10 @@
 # Release Notes
 
+## 🐳 Docker: Tailscale `sta` node + P&L stale-snapshot fix
+
+- **Tailscale sidecar (`--profile tailscale`)** — optional container with hostname `sta` forwarding port 80 to the dashboard (`http://sta` on your tailnet). Interactive login (no auth key), state in the `ts-state` volume; app ports stay loopback-only. Anyone on the tailnet who can reach `sta` has full admin — use ACLs. See README "Remote access".
+- **P&L snapshots beyond Yahoo's 60-day intraday limit** (#50) — stale trades now resolve from the daily close instead of retrying failing 15m requests every cycle.
+
 ## 📋 Trade List: company names, real reasoning, per-symbol analysis, 2x daily auto-discovery
 
 ### What Changed
