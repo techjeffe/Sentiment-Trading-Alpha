@@ -1,5 +1,13 @@
 # Release Notes
 
+## 🔧 Fix: cloud model list (OpenRouter etc.) silently never loaded
+
+- **Cloud models now load whenever the selected cloud provider has a saved key**, even if the local inference backend is Ollama/vLLM (hybrid setups). Previously `/config` and `/admin/models` only queried the cloud provider when `inference_backend == "openai"`, so the Admin model dropdown stayed on "Loading cloud models…" while Test Connection (a separate path) passed. (#56)
+- **Errors are surfaced**: new `cloud_error` field on `/config` and `/admin/models`, shown under the model dropdown (auth failure, timeout, no models) instead of being swallowed.
+- Per-provider key only — the legacy OpenAI key is no longer tried first for other providers.
+- New `list_openai_models()` (GET `/v1/models` only, 60s cache). The old path sent a real chat completion on every `/config` poll.
+- Admin Cloud LLM: fixed stale-closure fetch and an endless refetch loop when a provider returns zero models; the saved model stays selectable before the list loads.
+
 ## 🐳 Docker: Tailscale `sta` node + P&L stale-snapshot fix
 
 - **Tailscale sidecar (`--profile tailscale`)** — optional container with hostname `sta` forwarding port 80 to the dashboard (`http://sta` on your tailnet). Interactive login (no auth key), state in the `ts-state` volume; app ports stay loopback-only. Anyone on the tailnet who can reach `sta` has full admin — use ACLs. See README "Remote access".

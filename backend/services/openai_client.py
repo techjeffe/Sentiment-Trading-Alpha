@@ -306,6 +306,66 @@ def _build_chat_messages(prompt: str) -> List[Dict[str, str]]:
     return [system_message, user_message]
 
 
+_MODEL_LIST_CACHE: Dict[Any, Any] = {}
+_MODEL_LIST_TTL_SECONDS = 60.0
+
+
+def list_openai_models(
+    api_key: str,
+    base_url: str = "https://api.openai.com/v1",
+    timeout: int = 5,
+    use_cache: bool = True,
+) -> Dict[str, Any]:
+    """List model IDs from an OpenAI-compatible /v1/models endpoint (no inference call).
+
+    Returns {"models": [...], "error": ""}. Never raises; failures are reported in
+    "error" with the API key redacted. Successful results are cached briefly so
+    frequently polled endpoints don't hammer the provider.
+    """
+    import hashlib
+    import time
+
+    try:
+        root = _validate_base_url(base_url)
+    except ValueError as exc:
+        return {"models": [], "error": str(exc)}
+
+    cache_key = (root, hashlib.sha256(str(api_key).encode("utf-8")).hexdigest())
+    now = time.monotonic()
+    cached = _MODEL_LIST_CACHE.get(cache_key)
+    if use_cache and cached and now - cached[0] < _MODEL_LIST_TTL_SECONDS:
+        return {"models": list(cached[1]), "error": ""}
+
+    def _redact(text: str) -> str:
+        return str(text).replace(api_key, "***") if api_key else str(text)
+
+    try:
+        resp = requests.get(
+            f"{root}/v1/models",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=timeout,
+        )
+        if resp.status_code in (401, 403):
+            return {"models": [], "error": f"Authentication failed (HTTP {resp.status_code}) — check the API key for this provider."}
+        resp.raise_for_status()
+        models = sorted({
+            str(m.get("id", "") or "").strip()
+            for m in (resp.json().get("data") or [])
+            if str(m.get("id", "") or "").strip()
+        })
+    except requests.exceptions.Timeout:
+        return {"models": [], "error": f"Timed out contacting {root}"}
+    except requests.exceptions.ConnectionError:
+        return {"models": [], "error": f"Cannot connect to {root}"}
+    except Exception as exc:
+        return {"models": [], "error": _redact(f"Model list failed: {exc}")[:300]}
+
+    if models:
+        _MODEL_LIST_CACHE[cache_key] = (now, models)
+        return {"models": models, "error": ""}
+    return {"models": [], "error": f"{root} returned no models."}
+
+
 def get_openai_status(
     api_key: str,
     base_url: str = "https://api.openai.com/v1",
