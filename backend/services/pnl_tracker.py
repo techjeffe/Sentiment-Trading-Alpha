@@ -21,6 +21,7 @@ HORIZON_DELTAS = {
 }
 
 PRICE_INTERVAL = "15m"
+INTRADAY_MAX_LOOKBACK_DAYS = 55  # yfinance 15m limit is 60 days; keep a margin
 SCHEDULER_INTERVAL_SECONDS = 30 * 60
 PAPER_TRADE_NOTIONAL_USD = 100.0
 
@@ -495,20 +496,31 @@ class PnLTracker:
         if target_timestamp > now_utc:
             return None
 
+        interval = PRICE_INTERVAL
         window_start = target_timestamp - timedelta(hours=2)
         window_end = now_utc + timedelta(minutes=30)
+        # Yahoo only serves intraday bars for the last ~60 days. For older
+        # targets (e.g. after downtime) fall back to the daily close of the
+        # target's day instead of failing forever on an out-of-range request.
+        use_daily = (now_utc - window_start) > timedelta(days=INTRADAY_MAX_LOOKBACK_DAYS)
+        if use_daily:
+            interval = "1d"
+            day_start = target_timestamp.replace(hour=0, minute=0, second=0, microsecond=0)
+            window_start = day_start - timedelta(days=1)
+            window_end = min(now_utc, day_start + timedelta(days=7))
 
         df = self.price_client.get_ohlcv_data_range(
             symbol=symbol,
             start=window_start,
             end=window_end,
-            interval=PRICE_INTERVAL,
+            interval=interval,
         )
         if df is None or df.empty or "Close" not in df.columns:
             return None
 
         normalized = self._normalize_dataframe_index(df)
-        candidates = normalized.loc[normalized.index >= target_timestamp]
+        threshold = day_start if use_daily else target_timestamp
+        candidates = normalized.loc[normalized.index >= threshold]
         if candidates.empty:
             return None
 
@@ -524,7 +536,7 @@ class PnLTracker:
         return {
             "price": observed_price,
             "observed_at": observed_at,
-            "source_interval": PRICE_INTERVAL,
+            "source_interval": interval,
         }
 
     @staticmethod
