@@ -164,6 +164,8 @@ cp .env.example .env
 docker compose up --build
 ```
 
+> Day to day: `docker compose up -d` starts the app; stop with `docker compose down` (data persists in the `trading-data` volume). The optional Tailscale `sta` node is **not** included by default; use `docker compose --profile tailscale up -d` to start both (see [Remote access](#remote-access-tailscale)).
+
 ### Step 4: Open Your Browser
 - **App:** [http://localhost:3000](http://localhost:3000)
 - **Settings:** Click "Admin" in the app to configure everything
