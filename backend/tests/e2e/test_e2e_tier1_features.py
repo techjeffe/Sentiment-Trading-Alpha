@@ -2381,12 +2381,17 @@ def test_f14_news_sources_contains_enabled_eia_bls_treasurydirect_fred_feeds():
     from config.news_sources import get_enabled_sources
 
     enabled = get_enabled_sources()
-    blob_list = [(s.name + " " + s.url).lower() for s in enabled]
+    from urllib.parse import urlparse
 
-    assert any("eia.gov" in b or "eia" in b for b in blob_list)
-    assert any("bls.gov" in b or "bls" in b for b in blob_list)
-    assert any("treasurydirect" in b or "treasury" in b for b in blob_list)
-    assert any("fred" in b or "stlouisfed" in b for b in blob_list)
+    hosts = [(urlparse(s.url).hostname or "").lower() for s in enabled]
+
+    def has_host(domain: str) -> bool:
+        return any(h == domain or h.endswith("." + domain) for h in hosts)
+
+    assert has_host("eia.gov")
+    assert has_host("bls.gov")
+    assert has_host("treasurydirect.gov")
+    assert has_host("stlouisfed.org")
 
 
 @pytest.mark.e2e
