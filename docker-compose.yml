@@ -15,8 +15,10 @@ services:
       dockerfile: Dockerfile
     container_name: sentiment-trading
     ports:
-      - "3000:3000"   # Frontend (Next.js)
-      - "8000:8000"   # Backend (FastAPI)
+      # Bound to loopback only: the frontend proxy injects the admin token, so
+      # exposing it to the LAN would give anyone on the network admin access.
+      - "127.0.0.1:3000:3000"   # Frontend (Next.js)
+      - "127.0.0.1:8000:8000"   # Backend (FastAPI)
     env_file:
       - .env
     environment:

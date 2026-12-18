@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from security import require_admin_token
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -24,7 +25,7 @@ from services.feedback_analysis import (
     _next_friday_4pm_ct,
 )
 
-router = APIRouter(prefix="/api/feedback", tags=["feedback"])
+router = APIRouter(prefix="/api/feedback", tags=["feedback"], dependencies=[Depends(require_admin_token)])
 
 
 class AcceptAdjustmentRequest(BaseModel):

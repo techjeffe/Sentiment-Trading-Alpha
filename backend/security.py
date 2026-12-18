@@ -19,13 +19,18 @@ def require_admin_token(x_admin_token: Optional[str] = Header(default=None)) -> 
     """
     Require a shared admin token for sensitive routes.
 
-    ADMIN_API_TOKEN is *strongly recommended*. If the env var is unset the
-    function will still allow requests through, but a startup warning is emitted
-    by main.py. Setting ADMIN_API_TOKEN to a non-empty value enables token auth.
+    Fails closed: if ADMIN_API_TOKEN is unset, requests are rejected (503)
+    unless ADMIN_AUTH_DISABLED is explicitly set to a truthy value (intended
+    for tests / throwaway local dev only).
     """
     expected = os.getenv("ADMIN_API_TOKEN", "").strip()
     if not expected:
-        return  # still let it through — main.py will warn at startup
+        if os.getenv("ADMIN_AUTH_DISABLED", "").strip().lower() in {"1", "true", "yes"}:
+            return
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="ADMIN_API_TOKEN is not configured; refusing to serve protected routes",
+        )
 
     provided = (x_admin_token or "").strip()
     if not provided or not secrets.compare_digest(provided, expected):

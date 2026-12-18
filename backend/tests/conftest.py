@@ -5,8 +5,12 @@ This module provides autouse fixtures that reset module-level mutable state
 between tests to prevent test pollution.
 """
 
+import os
 import pytest
 from typing import Generator
+
+# Admin auth fails closed; tests run without a token, so opt out explicitly.
+os.environ.setdefault("ADMIN_AUTH_DISABLED", "true")
 
 
 @pytest.fixture(autouse=True)

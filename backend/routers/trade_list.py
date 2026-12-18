@@ -5,7 +5,7 @@ Allows adding discovered opportunities to a trade list for tracking.
 """
 
 from typing import List, Optional
-from fastapi import APIRouter, HTTPException, Query, Body
+from fastapi import APIRouter, Depends, HTTPException, Query, Body
 from pydantic import BaseModel
 from datetime import datetime
 import json
@@ -16,10 +16,11 @@ from pathlib import Path
 backend_dir = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_dir))
 
+from security import require_admin_token
 from database.engine import SessionLocal
 from database.models import TradingOpportunity, ScrapedArticle, SecFiling, InsiderSignal
 
-router = APIRouter(prefix="/trade-list", tags=["trade-list"])
+router = APIRouter(prefix="/trade-list", tags=["trade-list"], dependencies=[Depends(require_admin_token)])
 
 
 # Human-readable metadata for each signal source type. Used by the

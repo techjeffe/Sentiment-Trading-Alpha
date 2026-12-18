@@ -14,13 +14,14 @@ from collections import defaultdict
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query
+from security import require_admin_token
 from pydantic import BaseModel, Field
 from sqlalchemy import text, bindparam
 from sqlalchemy.orm import Session
 
 from database.engine import get_db, get_decision_log_db
 
-router = APIRouter(prefix="/alpha", tags=["alpha"])
+router = APIRouter(prefix="/alpha", tags=["alpha"], dependencies=[Depends(require_admin_token)])
 
 _VALID_HORIZONS = {"1h", "4h", "1d", "3d", "1w"}
 
