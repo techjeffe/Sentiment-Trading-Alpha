@@ -14,13 +14,14 @@ from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from security import require_admin_token
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, or_
 
 from database.engine import get_db
 from database.models import SecFiling, ScrapedArticle, Post, InsiderSignal
 
-router = APIRouter(tags=["news"])  # prefix added in main.py during include_router
+router = APIRouter(tags=["news"], dependencies=[Depends(require_admin_token)])  # prefix added in main.py during include_router
 
 logger = logging.getLogger(__name__)
 

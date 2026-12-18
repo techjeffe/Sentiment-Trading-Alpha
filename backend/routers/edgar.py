@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from security import require_admin_token
 from sqlalchemy.orm import Session
 
 from database.engine import get_db
@@ -22,7 +23,7 @@ from database.models import SecFiling
 from config.logic_loader import LOGIC
 from services.app_config import get_or_create_app_config
 
-router = APIRouter(tags=["edgar"])  # prefix added in main.py during include_router
+router = APIRouter(tags=["edgar"], dependencies=[Depends(require_admin_token)])  # prefix added in main.py during include_router
 
 logger = logging.getLogger(__name__)
 

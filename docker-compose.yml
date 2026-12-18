@@ -15,8 +15,12 @@ services:
       dockerfile: Dockerfile
     container_name: sentiment-trading
     ports:
-      - "3000:3000"   # Frontend (Next.js)
-      - "8000:8000"   # Backend (FastAPI)
+      # Bound to loopback by default: the frontend proxy injects the admin token,
+      # so exposing it to the LAN would give anyone on the network admin access.
+      # Set BIND_ADDR in .env to your Tailscale IP (100.x.y.z) to reach it over a
+      # tailnet. Avoid 0.0.0.0 unless you put your own auth in front.
+      - "${BIND_ADDR:-127.0.0.1}:3000:3000"   # Frontend (Next.js)
+      - "${BIND_ADDR:-127.0.0.1}:8000:8000"   # Backend (FastAPI)
     env_file:
       - .env
     environment:

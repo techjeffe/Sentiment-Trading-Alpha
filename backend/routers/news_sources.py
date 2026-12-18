@@ -16,7 +16,7 @@ from config.news_sources import (
     NewsSource
 )
 
-router = APIRouter(prefix="/news-sources", tags=["news-sources"])
+router = APIRouter(prefix="/news-sources", tags=["news-sources"], dependencies=[Depends(require_admin_token)])
 
 
 class NewsSourceUpdate(BaseModel):

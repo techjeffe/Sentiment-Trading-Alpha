@@ -236,6 +236,7 @@ async def _generate_symbol_keywords_background(symbols: List[str], model_name: s
 async def add_tracked_symbol(
     payload: Dict[str, str],
     db: Session = Depends(get_db),
+    _admin: None = Depends(require_admin_token),
 ) -> Dict[str, Any]:
     """Add a symbol to tracked symbols (custom_symbols)."""
     symbol = str(payload.get("symbol", "")).upper().strip()

@@ -8,13 +8,14 @@ import sys
 import os
 from pathlib import Path
 from typing import List, Dict, Any, Optional
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 # Add backend to path
 backend_dir = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_dir))
 
+from security import require_admin_token
 from services.data_ingestion.ticker_extractor import extract_tickers_from_article
 from services.analysis.signal_aggregator import aggregate_signals
 from services.risk.pump_dump_detector import check_pnd_flags
@@ -22,7 +23,7 @@ from services.scoring.advanced_scorer import AggregatedSignal
 from services.data_ingestion.reddit_client import RawSignal
 
 
-router = APIRouter(prefix="/discover", tags=["discovery"])
+router = APIRouter(prefix="/discover", tags=["discovery"], dependencies=[Depends(require_admin_token)])
 
 
 class DiscoveredOpportunity(BaseModel):
