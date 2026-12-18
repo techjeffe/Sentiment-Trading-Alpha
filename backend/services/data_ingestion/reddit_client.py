@@ -18,8 +18,12 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Set, Dict, Any
 import asyncio
 
-import praw
-from praw.models import Submission
+try:
+    import praw
+    from praw.models import Submission
+except ImportError:
+    praw = None  # type: ignore[assignment]
+    Submission = Any  # type: ignore[misc,assignment]
 
 from services.data_ingestion.ticker_extractor import extract_tickers
 
@@ -111,13 +115,16 @@ class RawSignal:
     raw_data: Dict[str, Any] = field(default_factory=dict)
 
 
-def get_reddit_client() -> Optional[praw.Reddit]:
+def get_reddit_client() -> Optional[Any]:
     """
     Create and return a PRAW Reddit client.
     
     Returns:
         PRAW Reddit instance or None if credentials not found
     """
+    if praw is None:
+        print("praw package not installed; Reddit collection skipped.")
+        return None
     client_id = os.getenv("REDDIT_CLIENT_ID")
     client_secret = os.getenv("REDDIT_CLIENT_SECRET")
     
@@ -190,7 +197,7 @@ def process_reddit_post(submission: Submission, sort_type: str) -> List[RawSigna
     return signals
 
 
-def fetch_subreddit_signals(reddit: praw.Reddit, 
+def fetch_subreddit_signals(reddit: Any, 
                            subreddit_name: str, 
                            sort_config: Dict) -> List[RawSignal]:
     """

@@ -13,9 +13,11 @@ Data Scoping Note:
 from __future__ import annotations
 
 import asyncio
+from collections import deque
+import re
 import time
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
 
 from typing import Callable, Awaitable as AwaitableType
 from sqlalchemy.orm import Session
@@ -28,12 +30,120 @@ from services.data_ingestion.yfinance_client import PriceClient
 from services.ollama import get_ollama_status
 from services.sentiment.engine import SentimentEngine, SentimentAnalysisResponse
 from services.sentiment.prompts import (
+    INDEX_ETF_SYMBOLS,
     format_stage2_proxy_appendix,
     format_symbol_specialist_context_prompt,
     expand_proxy_terms_for_matching,
+    matches_proxy_terms,
     normalize_text_for_matching,
+    post_has_explicit_non_macro_flag,
+    post_matches_symbol_proxy_terms,
+    term_matches_blob,
 )
 from services.web_research import fetch_recent_symbol_web_context
+
+
+_FRESH_NEWS_WINDOW = timedelta(hours=2)
+_PRIOR_NEWS_WINDOW = timedelta(hours=6)
+_INDEX_FALLBACK_SYMBOLS = {"SPY", "QQQ"}
+
+_WIRE_PREFIX_RE = re.compile(
+    r"^\s*(?:(?:update|wrapup|rpt|corrected|exclusive|breaking)\s*\d*\s*[:\-–—]+\s*)+",
+    re.IGNORECASE,
+)
+_WIRE_SUFFIX_RE = re.compile(
+    r"\s*(?:[-–—|]\s*(?:reuters|bloomberg|cnbc|ap|associated press|wsj|wall street journal|financial times|ft|marketwatch|yahoo finance|barron'?s|seeking alpha|benzinga|investing\.com|dow jones|afp|upi)|\(\s*(?:ap|reuters|bloomberg|afp|dow jones)\s*\))\s*$",
+    re.IGNORECASE,
+)
+_TITLE_STOPWORDS = {
+    "the", "a", "an", "to", "of", "in", "on", "for", "with", "at", "by", "from",
+    "as", "is", "are", "was", "were", "be", "been", "being", "and", "or", "but",
+    "over", "after", "amid", "into", "says", "said", "report", "reports",
+    "reporting", "update", "new", "via",
+}
+_ENTITY_UPPER_STOPWORDS = {
+    "THE", "AND", "FOR", "ARE", "WAS", "WERE", "WITH", "FROM", "THAT", "THIS",
+    "INTO", "OVER", "AMID", "SAYS", "SAID", "NEW",
+}
+_EXPLICIT_MACRO_CATEGORIES = {
+    "macro", "macro_data", "macro_policy", "policy", "monetary_policy",
+    "fiscal", "trade_policy", "central_banks", "economic", "bonds", "regulation",
+}
+_EXPLICIT_MACRO_TAGS = {
+    "macro", "macro_policy", "policy", "monetary_policy", "fiscal", "trade_policy",
+    "central_bank", "central_banks", "federal reserve", "fed", "fomc", "cpi",
+    "ppi", "inflation", "interest rate", "interest rates", "rate cut", "rate hike",
+    "tariff", "tariffs", "trade war", "gdp", "recession", "treasury", "payrolls",
+    "jobs report", "unemployment", "ecb",
+}
+_EXPLICIT_MACRO_SOURCES = {
+    "federal reserve", "ecb press releases", "bls", "fred",
+    "treasurydirect", "treasury", "bureau of labor statistics",
+}
+
+
+def _post_attr(post: Any, key: str, default: Any = None) -> Any:
+    if isinstance(post, dict):
+        return post.get(key, default)
+    return getattr(post, key, default)
+
+
+def _coerce_utc_ts(value: Any) -> Optional[datetime]:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(raw)
+        except ValueError:
+            return None
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    return None
+
+
+def _extract_post_timestamp(post: Any) -> Optional[datetime]:
+    for key in ("published_at", "published_date", "timestamp", "created_at", "discovered_at"):
+        ts = _coerce_utc_ts(_post_attr(post, key, None))
+        if ts is not None:
+            return ts
+    return None
+
+
+def _extract_post_publisher(post: Any) -> str:
+    for key in ("source", "feed_name", "author"):
+        val = _post_attr(post, key, None)
+        if val is not None and str(val).strip():
+            return str(val).strip()
+    return ""
+
+
+def _canonicalize_publisher(publisher: str, fallback_token: str) -> str:
+    cleaned = re.sub(r"\s+", " ", str(publisher or "").strip().lower())
+    if not cleaned or cleaned in {"unknown", "unknown source", "n/a", "none"}:
+        return fallback_token
+    return cleaned
+
+
+def _format_duration_delta(delta: timedelta) -> str:
+    total_seconds = int(abs(delta.total_seconds()))
+    minutes = total_seconds // 60
+    if minutes < 60:
+        return f"{minutes}m"
+    hours = total_seconds / 3600.0
+    if hours < 48:
+        return f"{hours:.1f}h"
+    days = total_seconds / 86400.0
+    return f"{days:.1f}d"
 
 
 class SentimentService:
@@ -66,6 +176,10 @@ class SentimentService:
         vllm_url: Optional[str] = None,
         cloud_provider: Optional[str] = None,
         *,
+        db: Optional[Session] = None,
+        prior_run_ts: Optional[datetime] = None,
+        last_run_at: Optional[datetime] = None,
+        now_ts: Optional[datetime] = None,
         on_symbol_complete: Optional[Callable[[str, int, int, str, float], AwaitableType[None]]] = None,
     ) -> tuple[Dict[str, Dict[str, Any]], Dict[str, Any]]:
         """
@@ -75,6 +189,13 @@ class SentimentService:
         Stage 2 (reasoning_model):  per-symbol specialist analysis on filtered articles only.
         Falls back to single-stage (model_name) when orchestration models are not configured.
         """
+        now = _coerce_utc_ts(now_ts) or datetime.now(timezone.utc)
+        effective_prior_ts = self._resolve_prior_run_ts(
+            db=db,
+            prior_run_ts=prior_run_ts,
+            last_run_at=last_run_at,
+        )
+
         # Forward admin DB config to the engine so it uses the admin-chosen
         # base URL, model, and API key instead of only env-var defaults.
         engine_overrides = {}
@@ -99,6 +220,16 @@ class SentimentService:
             for sym, terms in (symbol_proxy_terms_by_symbol or {}).items()
         }
 
+        # Validate non-empty input against raw posts (NOT Stage-1 filtered_posts)
+        # so an empty Stage-1 match batch cleanly produces immediate HOLDs.
+        raw_aggregated = self._build_aggregated_news_context(
+            posts,
+            now_ts=now,
+            prior_run_ts=effective_prior_ts,
+        )
+        if not posts or not raw_aggregated.strip():
+            raise ValueError("No post content available for sentiment analysis")
+
         # ── Stage 1: entity extraction (optional) ────────────────────────────────
         stage1_result: Optional[Dict[str, Any]] = None
         keyword_generation_trace_by_symbol: Dict[str, Any] = {}
@@ -118,13 +249,14 @@ class SentimentService:
             )
             print(f"Stage 1: keyword gen complete — {len(stage1_result['filtered_posts'])}/{len(posts)} articles passed filter")
             print(f"[DEBUG] stage1_result keys: {list(stage1_result.keys()) if stage1_result else 'None'}")
-            print(f"[DEBUG] posts_by_symbol counts: { {sym: len(posts) for sym, posts in stage1_result.get('posts_by_symbol', {}).items()} if stage1_result else 'N/A' }")
+            print(f"[DEBUG] posts_by_symbol counts: { {sym: len(p_list) for sym, p_list in stage1_result.get('posts_by_symbol', {}).items()} if stage1_result else 'N/A' }")
             stage1_duration_ms = (time.time() - stage1_started) * 1000
             analysis_posts = stage1_result["filtered_posts"]
             proxy_terms_by_symbol = stage1_result["proxy_terms_by_symbol"]
             exposure_hints_by_symbol = stage1_result.get("exposure_hints_by_symbol", {})
             keyword_generation_trace_by_symbol = stage1_result.get("keyword_generation_trace_by_symbol", {}) or {}
             keyword_attribution_by_symbol: Dict[str, Any] = stage1_result.get("keyword_attribution_by_symbol", {}) or {}
+            posts_by_symbol: Dict[str, List[Any]] = stage1_result.get("posts_by_symbol") or {}
             stage_metrics["stage1"] = {
                 "status": "completed",
                 "model_name": stage1_model,
@@ -135,57 +267,97 @@ class SentimentService:
                 "analyzed_symbols": len(symbols),
             }
         else:
-            analysis_posts = posts
-            proxy_terms_by_symbol = {s: [] for s in symbols}
+            # Stage 1 skipped — still isolate per-symbol posts using proxy terms
+            # so unrelated headlines never spill into non-matching symbols.
+            proxy_terms_by_symbol = {}
+            posts_by_symbol = {}
+            matched_post_ids: set[int] = set()
+            analysis_posts = []
+            for sym in symbols:
+                raw_terms = list(
+                    symbol_proxy_terms_by_symbol.get(sym.upper())
+                    or SYMBOL_RELEVANCE_TERMS.get(sym.upper())
+                    or [sym.lower()]
+                )
+                proxy_terms_by_symbol[sym] = raw_terms
+                expanded = expand_proxy_terms_for_matching(raw_terms)
+                sym_matched = [
+                    p for p in posts
+                    if post_matches_symbol_proxy_terms(p, self._post_match_blob(p), sym, expanded)
+                ]
+                posts_by_symbol[sym] = sym_matched
+                for p in sym_matched:
+                    if id(p) not in matched_post_ids:
+                        matched_post_ids.add(id(p))
+                        analysis_posts.append(p)
+            for sym in symbols:
+                cnt = len(posts_by_symbol.get(sym) or [])
+                if cnt == 0:
+                    exposure_hints_by_symbol[sym] = "UNRELATED"
+                else:
+                    ratio = cnt / max(1, len(analysis_posts))
+                    exposure_hints_by_symbol[sym] = (
+                        "DIRECT" if ratio >= 0.5 else "INDIRECT" if ratio >= 0.15 else "BROAD"
+                    )
             keyword_generation_trace_by_symbol = {}
-            keyword_attribution_by_symbol: Dict[str, Any] = {}
+            keyword_attribution_by_symbol = {}
             stage_metrics["stage1"] = {
                 "status": "skipped",
                 "model_name": "",
                 "duration_ms": 0.0,
-                "item_count": len(posts),
+                "item_count": len(analysis_posts),
                 "reason": "no model available for stage 1",
                 "input_articles": len(posts),
             }
 
-        aggregated = self._build_aggregated_news_context(analysis_posts)
-        if not aggregated.strip():
-            raise ValueError("No post content available for sentiment analysis")
-        # Do NOT set a global source_count here — each symbol gets its own
-        # per-symbol article count from posts_by_symbol in _analyze_symbol.
-        # A global count would make every symbol's confidence converge.
-
-        # Per-symbol article subsets from Stage 1. Each symbol's specialist only
-        # sees articles that matched its own proxy terms (chips/AI/export bans for
-        # NVDA, not SPY macro headlines). Falls back to the global pool when Stage 1
-        # was skipped or didn't produce a per-symbol breakdown.
-        posts_by_symbol: Dict[str, List[Any]] = (
-            (stage1_result or {}).get("posts_by_symbol") or {}
+        aggregated = (
+            self._build_aggregated_news_context(
+                analysis_posts,
+                now_ts=now,
+                prior_run_ts=effective_prior_ts,
+            )
+            if analysis_posts
+            else ""
         )
-        print(f"[DEBUG] posts_by_symbol extracted: { {sym: len(posts) for sym, posts in posts_by_symbol.items()} if posts_by_symbol else 'empty dict' }")
+
+        print(f"[DEBUG] posts_by_symbol extracted: { {sym: len(p_list) for sym, p_list in posts_by_symbol.items()} if posts_by_symbol else 'empty dict' }")
         effective_reasoning_model = reasoning_model or model_name
         stage2_started = time.time()
         stage2_symbol_count = len(symbols)
+        symbol_meta: Dict[str, Dict[str, Any]] = {}
 
         async def _analyze_symbol(symbol: str, index: int) -> SentimentAnalysisResponse:
-            sym_posts = posts_by_symbol.get(symbol)
+            sym_posts = list(posts_by_symbol.get(symbol) or [])
+            used_macro_fallback = False
             _B = "\033[94m"; _X = "\033[0m"
             print(f"Stage 2 [{index+1}/{stage2_symbol_count}]: analyzing {_B}{symbol}{_X}...")
-            print(f"[DEBUG] Stage 2 {symbol}: sym_posts count={len(sym_posts) if sym_posts else 'None'}, analysis_posts count={len(analysis_posts)}")
-            # Skip the LLM entirely when no articles matched this symbol —
-            # saves tokens and produces a clear "no data" message instead of boilerplate.
-            if sym_posts is not None and len(sym_posts) == 0:
-                # No symbol-specific matches were found, but there may still be broad
-                # macro or sector coverage in the shared analysis pool. Allow the
-                # specialist to review the full filtered batch instead of forcing an
-                # immediate 0/0/5 fallback.
-                if analysis_posts:
-                    sym_posts = analysis_posts
-                else:
+            print(f"[DEBUG] Stage 2 {symbol}: sym_posts count={len(sym_posts)}, analysis_posts count={len(analysis_posts)}")
+
+            # F10: Strict per-symbol isolation.
+            # Non-index symbols immediately HOLD on 0 matched articles.
+            # SPY/QQQ fall back ONLY to explicitly tagged macro/policy articles.
+            if len(sym_posts) == 0:
+                if symbol.upper() in _INDEX_FALLBACK_SYMBOLS:
+                    macro_pool = posts
+                    macro_posts = [
+                        p for p in macro_pool
+                        if self._is_explicit_macro_policy_article(p)
+                    ]
+                    if macro_posts:
+                        sym_posts = macro_posts
+                        used_macro_fallback = True
+
+                if len(sym_posts) == 0:
                     msg = f"No {symbol}-relevant articles in current batch — holding until news arrives."
+                    symbol_meta[symbol] = {
+                        "source_count": 0,
+                        "has_fresh_news": False,
+                        "earliest_unpublished_article_ts": None,
+                        "used_macro_fallback": False,
+                    }
                     return SentimentAnalysisResponse(
                         request_id="",
-                        timestamp=datetime.now(timezone.utc),
+                        timestamp=now,
                         is_bluster=False,
                         bluster_score=0.0,
                         bluster_indicators=[],
@@ -200,28 +372,51 @@ class SentimentService:
                         urgency="LOW",
                         entry_symbol=symbol,
                         analyst_writeup=msg,
+                        has_fresh_news=False,
+                        earliest_unpublished_article_ts=None,
                         parsed_payload={
                             "exposure_type": "UNRELATED",
                             "event_type": "noise",
                             "confirmed": False,
                             "source_count": 0,
+                            "has_fresh_news": False,
+                            "earliest_unpublished_article_ts": None,
                         },
                     )
+
+            # F11: Cluster syndicated duplicates, compute unique fresh (<2h)
+            # publisher count, recency-ordered prompt text, and fresh metadata.
+            fresh_info = self._compute_symbol_freshness_and_context(
+                posts=sym_posts,
+                now=now,
+                prior_run_ts=effective_prior_ts,
+            )
+            fresh_source_count = fresh_info["source_count"]
+            has_fresh_news = fresh_info["has_fresh_news"]
+            earliest_unpublished_ts = fresh_info["earliest_unpublished_article_ts"]
+            cluster_summary = fresh_info["cluster_summary"]
+            symbol_text = fresh_info["prompt_text"]
+
+            symbol_meta[symbol] = {
+                "source_count": fresh_source_count,
+                "has_fresh_news": has_fresh_news,
+                "earliest_unpublished_article_ts": earliest_unpublished_ts,
+                "used_macro_fallback": used_macro_fallback,
+            }
+
             # Extract per-symbol technical indicators for confidence modulation
             tech_indicators_key = f"technical_indicators_{symbol.lower()}"
             per_symbol_tech_indicators = price_context.get(tech_indicators_key) or {}
             result = await engine.analyze(
-                text=self._build_symbol_specific_news_context(
-                    sym_posts if sym_posts is not None else analysis_posts,
-                    symbol,
-                    aggregated,
-                    proxy_terms_by_symbol.get(symbol, []),
-                ),
+                text=symbol_text,
                 text_source=f"aggregated_{symbol.lower()}",
                 include_context=True,
                 context_data={
                     **self._build_symbol_specific_price_context(price_context, symbol),
-                    "source_count": len(sym_posts or []) or len(analysis_posts),
+                    "source_count": fresh_source_count,
+                    "cluster_summary": cluster_summary,
+                    "has_fresh_news": has_fresh_news,
+                    "earliest_unpublished_article_ts": earliest_unpublished_ts,
                     "technical_indicators": per_symbol_tech_indicators,
                 },
                 specialist_symbol=symbol,
@@ -259,7 +454,22 @@ class SentimentService:
         results: Dict[str, Dict[str, Any]] = {}
 
         for symbol, sentiment in zip(symbols, analyses):
-            parsed_payload = getattr(sentiment, "parsed_payload", {}) or {}
+            meta = symbol_meta.get(symbol, {})
+            authoritative_source_count = int(meta.get("source_count", 0))
+            has_fresh_news = bool(meta.get("has_fresh_news", False))
+            earliest_unpublished_ts = meta.get("earliest_unpublished_article_ts")
+
+            parsed_payload = dict(getattr(sentiment, "parsed_payload", {}) or {})
+            parsed_payload["source_count"] = authoritative_source_count
+            parsed_payload["has_fresh_news"] = has_fresh_news
+            parsed_payload["earliest_unpublished_article_ts"] = earliest_unpublished_ts
+            if hasattr(sentiment, "parsed_payload"):
+                sentiment.parsed_payload = parsed_payload
+            if hasattr(sentiment, "has_fresh_news"):
+                sentiment.has_fresh_news = has_fresh_news
+            if hasattr(sentiment, "earliest_unpublished_article_ts"):
+                sentiment.earliest_unpublished_article_ts = earliest_unpublished_ts
+
             bluster_phrases = list(parsed_payload.get("bluster_phrases") or [])
             substance_phrases = list(parsed_payload.get("substance_phrases") or [])
             directional_score = self._coerce_score(
@@ -284,22 +494,21 @@ class SentimentService:
                 'is_bluster': sentiment.is_bluster,
                 'is_policy_change': sentiment.is_policy_change,
                 'impact_severity': sentiment.impact_severity,
-                'event_type': str(getattr(sentiment, "parsed_payload", {}).get("event_type") or ""),
-                'confirmed': bool(getattr(sentiment, "parsed_payload", {}).get("confirmed", False)),
-                'source_count': int(getattr(sentiment, "parsed_payload", {}).get("source_count") or 0),
-                'exposure_type': str(
-                    getattr(sentiment, "parsed_payload", {}).get("exposure_type") or ""
-                ).upper(),
-                'transmission_path': str(
-                    getattr(sentiment, "parsed_payload", {}).get("transmission_path") or ""
-                ),
+                'event_type': str(parsed_payload.get("event_type") or ""),
+                'confirmed': bool(parsed_payload.get("confirmed", False)),
+                'source_count': authoritative_source_count,
+                'exposure_type': str(parsed_payload.get("exposure_type") or "").upper(),
+                'transmission_path': str(parsed_payload.get("transmission_path") or ""),
                 'bluster_phrases': bluster_phrases,
                 'substance_phrases': substance_phrases,
+                'has_fresh_news': has_fresh_news,
+                'earliest_unpublished_article_ts': earliest_unpublished_ts,
+                'parsed_payload': parsed_payload,
             }
 
         stage2_runs_by_symbol: Dict[str, Dict[str, Any]] = {}
         for symbol, sentiment in zip(symbols, analyses):
-            parsed_payload = getattr(sentiment, "parsed_payload", {}) or {}
+            parsed_payload = dict(getattr(sentiment, "parsed_payload", {}) or {})
             stage2_runs_by_symbol[symbol] = {
                 "model": effective_reasoning_model or "",
                 "prompt": getattr(sentiment, "prompt_used", "") or "",
@@ -310,6 +519,9 @@ class SentimentService:
                 "final_reasoning": results[symbol]["reasoning"],
                 "signal_type": results[symbol]["signal_type"],
                 "confidence": results[symbol]["confidence"],
+                "source_count": results[symbol]["source_count"],
+                "has_fresh_news": results[symbol]["has_fresh_news"],
+                "earliest_unpublished_article_ts": results[symbol]["earliest_unpublished_article_ts"],
             }
 
         trace = {
@@ -337,6 +549,18 @@ class SentimentService:
                             sym: list((kw.get("terms") or [])[:10])
                             for sym, kw in keyword_generation_trace_by_symbol.items()
                         },
+                        "source_count_by_symbol": {
+                            sym: results[sym]["source_count"] for sym in symbols
+                        },
+                        "has_fresh_news_by_symbol": {
+                            sym: results[sym]["has_fresh_news"] for sym in symbols
+                        },
+                        "earliest_unpublished_article_ts_by_symbol": {
+                            sym: results[sym]["earliest_unpublished_article_ts"] for sym in symbols
+                        },
+                        "macro_fallback_symbols": sorted(
+                            sym for sym, meta in symbol_meta.items() if meta.get("used_macro_fallback")
+                        ),
                     },
                 },
             },
@@ -353,32 +577,428 @@ class SentimentService:
 
         return results, trace
 
-    # ── Context Builders (private) ─────────────────────────────────────
+    # ── Context Builders & Deduplication (private) ────────────────────
 
-    def _build_aggregated_news_context(self, posts: List[Any]) -> str:
-        aggregated_sections: List[str] = []
-        for post in posts:
-            source = (
-                getattr(post, 'source', None)
-                or getattr(post, 'feed_name', None)
-                or getattr(post, 'author', None)
-                or "Unknown Source"
+    def _resolve_prior_run_ts(
+        self,
+        db: Optional[Session] = None,
+        prior_run_ts: Optional[datetime] = None,
+        last_run_at: Optional[datetime] = None,
+    ) -> Optional[datetime]:
+        explicit = _coerce_utc_ts(prior_run_ts) or _coerce_utc_ts(last_run_at)
+        if explicit is not None:
+            return explicit
+        if db is None:
+            return None
+        try:
+            from database.models import AnalysisResult, AppConfig
+            latest_row = (
+                db.query(AnalysisResult.timestamp)
+                .order_by(AnalysisResult.timestamp.desc())
+                .first()
             )
-            title = (getattr(post, 'title', '') or '').strip()
-            summary = (getattr(post, 'summary', '') or '').strip()
-            content = (getattr(post, 'content', '') or '').strip()
+            if latest_row and latest_row[0]:
+                resolved = _coerce_utc_ts(latest_row[0])
+                if resolved is not None:
+                    return resolved
+            cfg_row = db.query(AppConfig.last_analysis_completed_at).first()
+            if cfg_row and cfg_row[0]:
+                return _coerce_utc_ts(cfg_row[0])
+        except Exception:
+            return None
+        return None
+
+    def _post_match_blob(self, post: Any) -> str:
+        title = str(_post_attr(post, "title", "") or "")
+        summary = str(_post_attr(post, "summary", "") or "")
+        content = str(_post_attr(post, "content", None) or _post_attr(post, "full_content", "") or "")
+        keywords = _post_attr(post, "keywords", None) or []
+        return normalize_text_for_matching(
+            " ".join([title, summary, content, " ".join(str(k) for k in keywords)])
+        )
+
+    def _is_explicit_macro_policy_article(self, post: Any) -> bool:
+        for neg_key in ("is_macro", "macro_policy", "is_macro_policy"):
+            if _post_attr(post, neg_key, None) is False:
+                return False
+        event_type_val = str(_post_attr(post, "event_type", "") or "").strip().lower()
+        exposure_val = str(_post_attr(post, "exposure_type", "") or "").strip().upper()
+        if event_type_val in {"noise", "earnings", "sector_news"} or exposure_val == "UNRELATED":
+            return False
+
+        for pos_key in ("is_macro", "macro_policy", "is_macro_policy", "is_policy_change"):
+            if _post_attr(post, pos_key, None) is True:
+                return True
+
+        for cat_key in ("category", "topic", "event_type", "section"):
+            cat_val = str(_post_attr(post, cat_key, "") or "").strip().lower()
+            if cat_val in _EXPLICIT_MACRO_CATEGORIES:
+                return True
+
+        for tag_key in ("tags", "keywords"):
+            raw_tags = _post_attr(post, tag_key, None) or []
+            if isinstance(raw_tags, str):
+                raw_tags = [t.strip() for t in raw_tags.split(",") if t.strip()]
+            for tag in raw_tags:
+                if str(tag or "").strip().lower() in _EXPLICIT_MACRO_TAGS:
+                    return True
+
+        publisher = _extract_post_publisher(post).lower()
+        if publisher in _EXPLICIT_MACRO_SOURCES:
+            return True
+
+        return False
+
+    @staticmethod
+    def _headline_signature(post: Any) -> Tuple[str, set[str], set[str], str]:
+        raw_title = str(_post_attr(post, "title", "") or "").strip()
+        cleaned = _WIRE_PREFIX_RE.sub("", raw_title)
+        cleaned = _WIRE_SUFFIX_RE.sub("", cleaned).strip()
+
+        upper_entities = {
+            tok.lower()
+            for tok in re.findall(r"\b[A-Z]{2,6}\b", cleaned)
+            if tok not in _ENTITY_UPPER_STOPWORDS
+        }
+        numeric_entities = {
+            tok.lower()
+            for tok in re.findall(r"\b\d+(?:\.\d+)?(?:%|bps|mbpd|bpd|m|b|k|x)?\b", cleaned.lower())
+        }
+        entity_tokens = upper_entities | numeric_entities
+
+        norm_title = normalize_text_for_matching(cleaned)
+        content_tokens = {
+            tok for tok in norm_title.split()
+            if len(tok) >= 2 and tok not in _TITLE_STOPWORDS
+        }
+
+        summary = str(_post_attr(post, "summary", "") or "")
+        content = str(_post_attr(post, "content", None) or _post_attr(post, "full_content", "") or "")
+        url = str(_post_attr(post, "url", "") or "").strip().lower()
+        fallback_text = normalize_text_for_matching((content or summary)[:160]) or url
+        return norm_title, content_tokens, entity_tokens, fallback_text
+
+    @staticmethod
+    def _signatures_match(
+        sig_a: Tuple[str, set[str], set[str], str],
+        sig_b: Tuple[str, set[str], set[str], str],
+    ) -> bool:
+        norm_a, tok_a, ent_a, fb_a = sig_a
+        norm_b, tok_b, ent_b, fb_b = sig_b
+        if norm_a and norm_b:
+            if norm_a == norm_b:
+                return True
+            if tok_a and tok_b:
+                union_tok = len(tok_a | tok_b)
+                inter_tok = len(tok_a & tok_b)
+                tok_jaccard = inter_tok / union_tok if union_tok else 0.0
+                if tok_jaccard >= 0.55:
+                    return True
+                if ent_a and ent_b:
+                    union_ent = len(ent_a | ent_b)
+                    inter_ent = len(ent_a & ent_b)
+                    ent_jaccard = inter_ent / union_ent if union_ent else 0.0
+                    if tok_jaccard >= 0.35 and ent_jaccard >= 0.50:
+                        return True
+                min_len = min(len(tok_a), len(tok_b))
+                if min_len >= 4 and (inter_tok / min_len) >= 0.80:
+                    if not (ent_a and ent_b) or len(ent_a & ent_b) >= 1:
+                        return True
+            return False
+        return bool(fb_a and fb_b and fb_a == fb_b)
+
+    def _cluster_posts(
+        self,
+        posts: List[Any],
+        *,
+        now: Optional[datetime] = None,
+        prior_run_ts: Optional[datetime] = None,
+    ) -> List[Dict[str, Any]]:
+        if not posts:
+            return []
+        signatures = [self._headline_signature(p) for p in posts]
+        n = len(posts)
+        visited = [False] * n
+        clusters: List[Dict[str, Any]] = []
+        fresh_cutoff = (now - _FRESH_NEWS_WINDOW) if now is not None else None
+        prior_cutoff = (now - _PRIOR_NEWS_WINDOW) if now is not None else None
+
+        def _recency_tier(ts_val: Optional[datetime]) -> int:
+            if now is None or ts_val is None or fresh_cutoff is None or prior_cutoff is None:
+                return 0
+            if ts_val > fresh_cutoff and (prior_run_ts is None or ts_val > prior_run_ts):
+                return 2
+            if ts_val >= prior_cutoff:
+                return 1
+            return 0
+
+        for start in range(n):
+            if visited[start]:
+                continue
+            visited[start] = True
+            queue = [start]
+            member_indices = [start]
+            while queue:
+                curr = queue.pop(0)
+                for nxt in range(n):
+                    if not visited[nxt] and self._signatures_match(signatures[curr], signatures[nxt]):
+                        visited[nxt] = True
+                        queue.append(nxt)
+                        member_indices.append(nxt)
+
+            cluster_idx = len(clusters)
+            members = [posts[i] for i in member_indices]
+            timestamps = [_extract_post_timestamp(p) for p in members]
+            valid_ts = [ts for ts in timestamps if ts is not None]
+
+            def _rep_rank(item: Any) -> Tuple[int, int, int, int, float]:
+                pub = _extract_post_publisher(item)
+                has_named_pub = 1 if (pub and pub.lower() not in {"unknown", "unknown source"}) else 0
+                details = str(
+                    _post_attr(item, "content", None)
+                    or _post_attr(item, "full_content", None)
+                    or _post_attr(item, "summary", "")
+                    or ""
+                ).strip()
+                ts_val = _extract_post_timestamp(item)
+                has_ts = 1 if ts_val is not None else 0
+                recency_tier = _recency_tier(ts_val)
+                ts_score = ts_val.timestamp() if ts_val is not None else 0.0
+                return (has_ts, recency_tier, has_named_pub, len(details), ts_score)
+
+            rep = max(members, key=_rep_rank)
+            latest_ts = max(valid_ts) if valid_ts else None
+            rep_ts = _extract_post_timestamp(rep) or latest_ts
+            sort_ts = latest_ts or datetime.min.replace(tzinfo=timezone.utc)
+            rep_pub_raw = _extract_post_publisher(rep)
+            unique_pubs = {
+                _canonicalize_publisher(_extract_post_publisher(m), f"__unknown_{cluster_idx}")
+                for m in members
+            }
+            canonical_pub = _canonicalize_publisher(rep_pub_raw, f"__unknown_{cluster_idx}")
+            if canonical_pub.startswith("__unknown_"):
+                named = [p for p in unique_pubs if not p.startswith("__unknown_")]
+                if named:
+                    canonical_pub = sorted(named)[0]
+
+            clusters.append({
+                "representative": rep,
+                "posts": members,
+                "rep_ts": rep_ts,
+                "latest_ts": latest_ts,
+                "sort_ts": sort_ts,
+                "canonical_publisher": canonical_pub,
+                "unique_publishers": unique_pubs,
+            })
+
+        return clusters
+
+    @staticmethod
+    def _count_unique_cluster_publishers(clusters: List[Dict[str, Any]]) -> int:
+        if not clusters:
+            return 0
+        adj: List[List[str]] = []
+        for idx, cluster in enumerate(clusters):
+            pubs = set(cluster.get("unique_publishers") or ())
+            named = sorted(p for p in pubs if p and not p.startswith("__unknown_"))
+            if named:
+                adj.append(named)
+            else:
+                unknowns = sorted(p for p in pubs if p)
+                adj.append(unknowns if unknowns else [f"__unknown_{idx}"])
+
+        pub_to_cluster: Dict[str, int] = {}
+        matched = 0
+        for start in range(len(adj)):
+            queue: deque[int] = deque([start])
+            parent_cluster: Dict[int, Optional[int]] = {start: None}
+            parent_pub: Dict[int, Optional[str]] = {start: None}
+            visited_pubs: set[str] = set()
+            found_pub: Optional[str] = None
+            found_cluster: Optional[int] = None
+
+            while queue and found_pub is None:
+                c_idx = queue.popleft()
+                for pub in adj[c_idx]:
+                    if pub in visited_pubs:
+                        continue
+                    visited_pubs.add(pub)
+                    owner = pub_to_cluster.get(pub)
+                    if owner is None:
+                        found_pub = pub
+                        found_cluster = c_idx
+                        break
+                    if owner not in parent_cluster:
+                        parent_cluster[owner] = c_idx
+                        parent_pub[owner] = pub
+                        queue.append(owner)
+
+            if found_pub is not None and found_cluster is not None:
+                curr_c: Optional[int] = found_cluster
+                curr_p: Optional[str] = found_pub
+                while curr_c is not None and curr_p is not None:
+                    prev_p = parent_pub[curr_c]
+                    pub_to_cluster[curr_p] = curr_c
+                    curr_c = parent_cluster[curr_c]
+                    curr_p = prev_p
+                matched += 1
+        return matched
+
+    @staticmethod
+    def _recency_profile(
+        ts: Optional[datetime],
+        now: datetime,
+        prior_run_ts: Optional[datetime],
+    ) -> Tuple[str, float, int, str]:
+        if ts is None:
+            return ("PRIOR", 0.50, 600, "published=unknown")
+
+        fresh_cutoff = now - _FRESH_NEWS_WINDOW
+        prior_cutoff = now - _PRIOR_NEWS_WINDOW
+        age = max(timedelta(0), now - ts)
+        age_str = _format_duration_delta(age)
+        pub_iso = ts.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        delta_part = ""
+        if prior_run_ts is not None:
+            delta = ts - prior_run_ts
+            sign = "+" if delta.total_seconds() >= 0 else "-"
+            delta_part = f" | {sign}{_format_duration_delta(delta)} vs prior run"
+
+        if ts > fresh_cutoff and (prior_run_ts is None or ts > prior_run_ts):
+            tier, weight, budget = "FRESH / NEW", 1.00, 1500
+        elif ts >= prior_cutoff:
+            tier, weight, budget = "PRIOR", 0.40, 300
+        else:
+            tier, weight, budget = "STALE", 0.15, 120
+
+        meta_str = f"published={pub_iso} | age={age_str}{delta_part}"
+        return (tier, weight, budget, meta_str)
+
+    def _compute_symbol_freshness_and_context(
+        self,
+        posts: List[Any],
+        now: datetime,
+        prior_run_ts: Optional[datetime],
+    ) -> Dict[str, Any]:
+        fresh_cutoff = now - _FRESH_NEWS_WINDOW
+        fresh_posts: List[Any] = []
+        unpublished_fresh_timestamps: List[datetime] = []
+
+        for post in posts:
+            ts = _extract_post_timestamp(post)
+            if ts is not None and ts > fresh_cutoff:
+                fresh_posts.append(post)
+                processed_flag = _post_attr(post, "processed", None)
+                if processed_flag is True:
+                    continue
+                if processed_flag is False:
+                    unpublished_fresh_timestamps.append(ts)
+                elif prior_run_ts is None or ts > prior_run_ts:
+                    unpublished_fresh_timestamps.append(ts)
+
+        fresh_clusters = self._cluster_posts(fresh_posts, now=now, prior_run_ts=prior_run_ts)
+        fresh_source_count = self._count_unique_cluster_publishers(fresh_clusters)
+        has_fresh_news = bool(unpublished_fresh_timestamps)
+        earliest_unpublished_ts = (
+            min(unpublished_fresh_timestamps).astimezone(timezone.utc).isoformat()
+            if unpublished_fresh_timestamps
+            else None
+        )
+
+        all_clusters = self._cluster_posts(posts, now=now, prior_run_ts=prior_run_ts)
+        if fresh_source_count > 0:
+            s_plural = "s" if fresh_source_count != 1 else ""
+            c_plural = "s" if len(fresh_clusters) != 1 else ""
+            cluster_summary = (
+                f"{fresh_source_count} unique fresh (<2h) source{s_plural} "
+                f"across {len(fresh_clusters)} story cluster{c_plural}"
+            )
+        else:
+            c_plural = "s" if len(all_clusters) != 1 else ""
+            cluster_summary = f"0 fresh (<2h) sources ({len(all_clusters)} stale cluster{c_plural})"
+
+        prompt_text = self._format_clusters_context(
+            all_clusters,
+            now=now,
+            prior_run_ts=prior_run_ts,
+        )
+        return {
+            "source_count": fresh_source_count,
+            "has_fresh_news": has_fresh_news,
+            "earliest_unpublished_article_ts": earliest_unpublished_ts,
+            "cluster_summary": cluster_summary,
+            "prompt_text": prompt_text,
+        }
+
+    def _format_clusters_context(
+        self,
+        clusters: List[Dict[str, Any]],
+        now: datetime,
+        prior_run_ts: Optional[datetime],
+        max_chars: int = 12000,
+    ) -> str:
+        if not clusters:
+            return ""
+        ordered = sorted(clusters, key=lambda c: c["sort_ts"], reverse=True)
+        sections: List[str] = []
+        total_len = 0
+
+        for cluster in ordered:
+            rep = cluster["representative"]
+            source = _extract_post_publisher(rep) or "Unknown Source"
+            other_count = max(0, len(cluster["posts"]) - 1)
+            syndication_note = (
+                f" (also carried by {other_count} other outlet{'s' if other_count != 1 else ''})"
+                if other_count > 0
+                else ""
+            )
+            title = str(_post_attr(rep, "title", "") or "").strip()
+            summary = str(_post_attr(rep, "summary", "") or "").strip()
+            content = str(_post_attr(rep, "content", None) or _post_attr(rep, "full_content", "") or "").strip()
             details = content or summary
-            section_lines: List[str] = []
+
+            cluster_ts = cluster["latest_ts"] if "latest_ts" in cluster else cluster["rep_ts"]
+            tier, weight, budget, meta_str = self._recency_profile(
+                cluster_ts, now=now, prior_run_ts=prior_run_ts
+            )
+            if details and len(details) > budget:
+                details = details[:budget].rstrip() + "..."
+
+            lines: List[str] = []
             if title:
-                section_lines.append(f"Source: {source}")
-                section_lines.append(f"Headline: {title}")
+                lines.append(f"Source: {source}{syndication_note}")
+                lines.append(f"Recency: [{tier}] | weight={weight:.2f} | {meta_str}")
+                lines.append(f"Headline: {title}")
             elif details:
-                section_lines.append(f"Source: {source}")
+                lines.append(f"Source: {source}{syndication_note}")
+                lines.append(f"Recency: [{tier}] | weight={weight:.2f} | {meta_str}")
             if details and details != title:
-                section_lines.append(f"Details: {details}")
-            if section_lines:
-                aggregated_sections.append("\n".join(section_lines))
-        return "\n\n".join(aggregated_sections)[:12000]
+                lines.append(f"Details: {details}")
+
+            if not lines:
+                continue
+            block = "\n".join(lines)
+            sep_len = 2 if sections else 0
+            if sections and total_len + sep_len + len(block) > max_chars:
+                break
+            sections.append(block)
+            total_len += sep_len + len(block)
+
+        return "\n\n".join(sections)[:max_chars]
+
+    def _build_aggregated_news_context(
+        self,
+        posts: List[Any],
+        *,
+        now_ts: Optional[datetime] = None,
+        prior_run_ts: Optional[datetime] = None,
+    ) -> str:
+        if not posts:
+            return ""
+        now = _coerce_utc_ts(now_ts) or datetime.now(timezone.utc)
+        clusters = self._cluster_posts(posts, now=now, prior_run_ts=prior_run_ts)
+        return self._format_clusters_context(clusters, now=now, prior_run_ts=prior_run_ts)
 
     def _build_symbol_specific_news_context(
         self,
@@ -386,95 +1006,36 @@ class SentimentService:
         symbol: str,
         fallback: str,
         proxy_terms: Optional[List[str]] = None,
+        *,
+        now_ts: Optional[datetime] = None,
+        prior_run_ts: Optional[datetime] = None,
     ) -> str:
-        # If posts are provided (from Stage 1 per-symbol filtering), use them directly
-        # without re-filtering. Re-filtering is redundant and can fail due to text
-        # normalization mismatches between Stage 1 and Stage 2.
-        if posts and len(posts) > 0:
-            # But still check if any post matches proxy terms - if not, warn the LLM
-            raw_terms = list(proxy_terms or []) or SYMBOL_RELEVANCE_TERMS.get(symbol.upper(), [])
-            terms = expand_proxy_terms_for_matching(raw_terms)
-            
-            if terms:
-                # Check if any provided post actually matches the proxy terms
-                has_match = False
-                for post in posts:
-                    text_blob = normalize_text_for_matching(" ".join([
-                        str(getattr(post, "title", "") or ""),
-                        str(getattr(post, "summary", "") or ""),
-                        str(getattr(post, "content", "") or ""),
-                        " ".join(getattr(post, "keywords", None) or []),
-                    ]))
-                    if any(term in text_blob for term in terms):
-                        has_match = True
-                        break
-                
-                if not has_match:
-                    # No posts match proxy terms - warn the LLM
-                    brief_titles = [
-                        str(getattr(post, "title", "") or "").strip()
-                        for post in posts[:3]
-                        if str(getattr(post, "title", "") or "").strip()
-                    ]
-                    spillover = "\n".join(f"- {title}" for title in brief_titles)
-                    return (
-                        f"No article in this batch matched {symbol} proxy terms: "
-                        f"{", ".join(raw_terms[:12]) or symbol}.\n"
-                        f"Do NOT assume DIRECT exposure for {symbol}. "
-                        f"Use BROAD or UNRELATED unless the text shows a specific causal chain.\n"
-                        f"Shared macro headlines:\n{spillover}"
-                    ).strip()
-
-            relevant_context = self._build_aggregated_news_context(posts)
-            if relevant_context:
-                return relevant_context
-        
-        # Fallback: try filtering with proxy terms
+        if not posts:
+            return ""
+        now = _coerce_utc_ts(now_ts) or datetime.now(timezone.utc)
         raw_terms = list(proxy_terms or []) or SYMBOL_RELEVANCE_TERMS.get(symbol.upper(), [])
+        if not raw_terms:
+            raw_terms = [symbol.lower()]
         terms = expand_proxy_terms_for_matching(raw_terms)
-        if not terms:
-            brief_titles = [
-                str(getattr(post, "title", "") or "").strip()
-                for post in posts[:3]
-                if str(getattr(post, "title", "") or "").strip()
-            ]
-            spillover = "\n".join(f"- {title}" for title in brief_titles)
-            return (
-                f"No symbol-specific matches were found for {symbol}. "
-                f"Do NOT assume DIRECT exposure.\n"
-                f"Treat {symbol} as BROAD or UNRELATED unless the text explicitly names "
-                f"the company, asset, sector, or a clear transmission path.\n"
-                f"Shared macro headlines:\n{spillover}"
-            ).strip()
-
-        relevant_posts: List[Any] = []
-        for post in posts:
-            text_blob = normalize_text_for_matching(" ".join([
-                str(getattr(post, "title", "") or ""),
-                str(getattr(post, "summary", "") or ""),
-                str(getattr(post, "content", "") or ""),
-                " ".join(getattr(post, "keywords", None) or []),
-            ]))
-            if any(term in text_blob for term in terms):
-                relevant_posts.append(post)
-
-        relevant_context = self._build_aggregated_news_context(relevant_posts)
-        if relevant_context:
-            return relevant_context
-
-        brief_titles = [
-            str(getattr(post, "title", "") or "").strip()
-            for post in posts[:3]
-            if str(getattr(post, "title", "") or "").strip()
+        matched = [
+            p for p in posts
+            if post_matches_symbol_proxy_terms(p, self._post_match_blob(p), symbol, terms)
         ]
-        spillover = "\n".join(f"- {title}" for title in brief_titles)
-        return (
-            f"No article in this batch matched {symbol} proxy terms: "
-            f"{', '.join(raw_terms[:12]) or symbol}.\n"
-            f"Do NOT assume DIRECT exposure for {symbol}. "
-            f"Use BROAD or UNRELATED unless the text shows a specific causal chain.\n"
-            f"Shared macro headlines:\n{spillover}"
-        ).strip()
+        if not matched:
+            if symbol.upper() in _INDEX_FALLBACK_SYMBOLS:
+                matched = [p for p in posts if self._is_explicit_macro_policy_article(p)]
+            if not matched:
+                terms_preview = ", ".join(str(t) for t in raw_terms[:12]) or symbol
+                return (
+                    f"No article in this batch matched {symbol} proxy terms: {terms_preview}.\n"
+                    f"Do NOT assume DIRECT exposure for {symbol}. "
+                    f"Classify as UNRELATED / HOLD; no shared headlines are included."
+                )
+        return self._build_aggregated_news_context(
+            matched,
+            now_ts=now,
+            prior_run_ts=prior_run_ts,
+        )
 
     def _build_symbol_specific_price_context(self, price_context: Dict[str, Any], symbol: str) -> Dict[str, Any]:
         context = dict(price_context)
@@ -551,16 +1112,15 @@ class SentimentService:
         matched_count = 0
 
         for post in posts:
-            blob = (
-                f"{getattr(post, 'title', '') or ''} "
-                f"{getattr(post, 'summary', '') or ''} "
-                f"{getattr(post, 'content', '') or ''} "
-                f"{' '.join(getattr(post, 'keywords', None) or [])}"
-            ).lower()
+            blob = self._post_match_blob(post)
             matched_terms_by_symbol: Dict[str, List[str]] = {}
             matched_symbols: List[str] = []
             for sym, terms in (proxy_terms_by_symbol or {}).items():
-                matched_terms = [term for term in terms if term and term.lower() in blob]
+                expanded = expand_proxy_terms_for_matching(terms)
+                if sym.upper() in INDEX_ETF_SYMBOLS and post_has_explicit_non_macro_flag(post):
+                    matched_terms = [sym.lower()] if term_matches_blob(sym.lower(), blob) else []
+                else:
+                    matched_terms = [t for t in expanded if term_matches_blob(t, blob)]
                 if matched_terms:
                     matched_symbols.append(sym)
                     matched_terms_by_symbol[sym] = matched_terms[:8]
@@ -583,11 +1143,11 @@ class SentimentService:
 
     def _post_trace_summary(self, post: Any) -> Dict[str, Any]:
         return {
-            "source": getattr(post, "source", None) or getattr(post, "feed_name", None) or getattr(post, "author", None) or "Unknown",
-            "title": getattr(post, "title", "") or "",
-            "summary": getattr(post, "summary", "") or "",
-            "content": getattr(post, "content", "") or "",
-            "keywords": list(getattr(post, "keywords", None) or []),
+            "source": _extract_post_publisher(post) or "Unknown",
+            "title": str(_post_attr(post, "title", "") or ""),
+            "summary": str(_post_attr(post, "summary", "") or ""),
+            "content": str(_post_attr(post, "content", None) or _post_attr(post, "full_content", "") or ""),
+            "keywords": list(_post_attr(post, "keywords", None) or []),
         }
 
     async def get_symbol_web_research(
@@ -645,17 +1205,12 @@ class SentimentService:
         }
         articles: List[ModelInputArticle] = []
         for post in posts:
-            source = (
-                getattr(post, 'source', None)
-                or getattr(post, 'feed_name', None)
-                or getattr(post, 'author', None)
-                or "Unknown Source"
-            )
-            title = (getattr(post, 'title', '') or '').strip()
-            description = (getattr(post, 'content', '') or '').strip()
+            source = _extract_post_publisher(post) or "Unknown Source"
+            title = str(_post_attr(post, "title", "") or "").strip()
+            description = str(_post_attr(post, "content", None) or _post_attr(post, "full_content", "") or "").strip()
             keywords = [
                 str(keyword).strip()
-                for keyword in (getattr(post, 'keywords', None) or [])
+                for keyword in (_post_attr(post, "keywords", None) or [])
                 if str(keyword).strip()
             ]
             if not title and not description:

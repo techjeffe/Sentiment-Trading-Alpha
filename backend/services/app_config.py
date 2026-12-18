@@ -565,6 +565,32 @@ def build_enabled_rss_feed_map(config: AppConfig) -> Dict[str, str]:
     }
 
 
+def merge_feed_maps(
+    admin_feeds: Dict[str, str],
+    admin_labels: Dict[str, str],
+    news_source_feeds: Dict[str, str],
+    news_source_labels: Dict[str, str],
+) -> tuple[Dict[str, str], Dict[str, str]]:
+    """Union of Admin-enabled RSS feeds and built-in NEWS_SOURCES, de-duplicated by URL.
+
+    Admin entries win on a URL clash so a user's custom label is preserved.
+    """
+    feeds: Dict[str, str] = {}
+    labels: Dict[str, str] = {}
+    seen_urls: set[str] = set()
+    for source_feeds, source_labels in ((admin_feeds, admin_labels), (news_source_feeds, news_source_labels)):
+        for key, url in (source_feeds or {}).items():
+            norm = str(url or "").strip().rstrip("/").lower()
+            if not norm or norm in seen_urls:
+                continue
+            seen_urls.add(norm)
+            unique_key = key if key not in feeds else f"{key} ({len(feeds)})"
+            feeds[unique_key] = url
+            if (source_labels or {}).get(key):
+                labels[unique_key] = source_labels[key]
+    return feeds, labels
+
+
 def build_enabled_rss_feed_labels(config: AppConfig) -> Dict[str, str]:
     custom_rss_feeds = _normalize_custom_rss_feeds(getattr(config, "custom_rss_feeds", []))
     enabled_rss_feeds = _normalize_enabled_rss_feeds(getattr(config, "enabled_rss_feeds", []), custom_rss_feeds)

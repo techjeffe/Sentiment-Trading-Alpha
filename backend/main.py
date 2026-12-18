@@ -31,6 +31,7 @@ from routers.news import router as news_router
 from routers.news_sources import router as news_sources_router
 from routers.trade_list import router as trade_list_router
 from routers.discovery import router as discovery_router
+from routers.alpha import router as alpha_router
 from services.app_config import config_to_dict_with_stats, get_or_create_app_config
 from services.pnl_tracker import PnLTracker, SCHEDULER_INTERVAL_SECONDS
 from services.data_ingestion.worker import run_ingestion_cycle
@@ -149,6 +150,34 @@ async def _data_ingestion_scheduler_loop():
             )
 
         await asyncio.sleep(ingestion_interval)
+
+
+STOP_MONITOR_INTERVAL_SECONDS = 60
+
+
+async def _stop_monitor_scheduler_loop():
+    """Check open positions every 60s during active hours for SL/TP/trailing exits."""
+    await asyncio.sleep(15)
+    while True:
+        try:
+            db = SessionLocal()
+            try:
+                from services.paper_trading import check_open_positions_stops
+                actions = await asyncio.to_thread(check_open_positions_stops, db)
+                if actions:
+                    print(f"[stop-monitor] processed {len(actions)} position update(s)")
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                db.rollback()
+                print(f"[stop-monitor] check error: {exc}")
+            finally:
+                db.close()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"[stop-monitor] loop error: {exc}")
+        await asyncio.sleep(STOP_MONITOR_INTERVAL_SECONDS)
 
 
 async def _alpaca_poll_scheduler_loop():
@@ -476,6 +505,7 @@ async def lifespan(app: FastAPI):
     data_ingestion_task      = None
     pnl_scheduler_task       = None
     alpaca_poll_task         = None
+    stop_monitor_task        = None
     feedback_scheduler_task  = None
     telegram_bot_task        = None
     edgar_poll_task          = None
@@ -581,6 +611,9 @@ async def lifespan(app: FastAPI):
     alpaca_poll_task = asyncio.create_task(_alpaca_poll_scheduler_loop())
     print("Alpaca order poll scheduler started (5 min interval)")
 
+    stop_monitor_task = asyncio.create_task(_stop_monitor_scheduler_loop())
+    print("Active-hours stop monitor scheduler started (60s interval)")
+
     feedback_scheduler_task = asyncio.create_task(_weekly_feedback_scheduler_loop())
     print("Weekly feedback analysis scheduler started (Friday 4pm CT, every 30 min check)")
 
@@ -630,6 +663,7 @@ async def lifespan(app: FastAPI):
         (data_ingestion_task, "data_ingestion"),
         (pnl_scheduler_task, "pnl_scheduler"),
         (alpaca_poll_task, "alpaca_poll"),
+        (stop_monitor_task, "stop_monitor"),
         (feedback_scheduler_task, "feedback_scheduler"),
         (telegram_bot_task, "telegram_bot"),
         (edgar_poll_task, "edgar_poll"),
@@ -861,6 +895,7 @@ app.include_router(news_router, prefix="/api/v1/news", tags=["news"])
 app.include_router(news_sources_router, prefix="/api/v1", tags=["news-sources"])
 app.include_router(trade_list_router, prefix="/api/v1", tags=["trade-list"])
 app.include_router(discovery_router, prefix="/api/v1", tags=["discovery"])
+app.include_router(alpha_router, prefix="/api/v1", tags=["alpha"])
 
 
 if __name__ == "__main__":

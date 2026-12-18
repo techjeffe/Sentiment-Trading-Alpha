@@ -185,6 +185,16 @@ NEWS_SOURCES = {
     
     # Fixed Income & Bonds
     "bonds": [
+        # Official Treasury auction announcements
+        NewsSource(
+            name="TreasuryDirect Announcements",
+            url="https://www.treasurydirect.gov/TA_WS/securities/announced/rss",
+            source_type=SourceType.DIRECT_RSS,
+            category="bonds",
+            priority=1,
+            fetch_interval_minutes=30,
+            freshness_hours=2.0,
+        ),
         # Google News RSS deprecated - 503 errors
         # TODO: Find direct RSS alternatives for bond market news
         NewsSource(
@@ -200,6 +210,25 @@ NEWS_SOURCES = {
     
     # Commodities & Futures
     "commodities": [
+        # Official primary sources (restored in place of the 503'ing Google News feed)
+        NewsSource(
+            name="EIA Today in Energy",
+            url="https://www.eia.gov/rss/todayinenergy.xml",
+            source_type=SourceType.DIRECT_RSS,
+            category="commodities",
+            priority=1,
+            fetch_interval_minutes=15,
+            freshness_hours=2.0,
+        ),
+        NewsSource(
+            name="EIA Press Releases",
+            url="https://www.eia.gov/rss/press_rss.xml",
+            source_type=SourceType.DIRECT_RSS,
+            category="commodities",
+            priority=1,
+            fetch_interval_minutes=15,
+            freshness_hours=2.0,
+        ),
         # Google News RSS deprecated - 503 errors
         # TODO: Find direct RSS alternatives for commodities news
         NewsSource(
@@ -215,6 +244,25 @@ NEWS_SOURCES = {
     
     # Economic Data & Indicators
     "economic": [
+        # Official macro releases
+        NewsSource(
+            name="BLS Latest Releases",
+            url="https://www.bls.gov/feed/bls_latest.rss",
+            source_type=SourceType.DIRECT_RSS,
+            category="economic",
+            priority=1,
+            fetch_interval_minutes=15,
+            freshness_hours=2.0,
+        ),
+        NewsSource(
+            name="FRED St. Louis Fed News",
+            url="https://news.research.stlouisfed.org/feed/",
+            source_type=SourceType.DIRECT_RSS,
+            category="economic",
+            priority=1,
+            fetch_interval_minutes=30,
+            freshness_hours=2.0,
+        ),
         # Google News RSS deprecated - 503 errors
         # TODO: Find direct RSS alternatives for economic data news
         NewsSource(

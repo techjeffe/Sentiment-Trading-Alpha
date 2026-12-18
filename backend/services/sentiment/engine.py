@@ -14,8 +14,54 @@ from pydantic import BaseModel, Field
 import requests
 import asyncio
 
-from .prompts import expand_proxy_terms_for_matching, normalize_text_for_matching
+from .prompts import (
+    INDEX_ETF_SYMBOLS,
+    expand_proxy_terms_for_matching,
+    matches_proxy_terms,
+    normalize_text_for_matching,
+    post_has_explicit_non_macro_flag,
+    post_matches_symbol_proxy_terms,
+    term_matches_blob,
+)
 from config.logic_loader import LOGIC as _L
+
+
+def _red_team_cfg() -> Dict[str, Any]:
+    """Red-team tuning block, tolerant of where/how it is named in logic_config.json.
+
+    The shipped config nests ``red_team`` under ``sentiment_scoring`` with short
+    key names; older code expected a top-level block with long names. Accept both.
+    """
+    raw = _L.get("red_team") or (_L.get("sentiment_scoring") or {}).get("red_team") or {}
+
+    def pick(*names: str, default: Any) -> Any:
+        for n in names:
+            if n in raw:
+                return raw[n]
+        return default
+
+    return {
+        "confidence_base": pick("confidence_base", "base_confidence", default=0.58),
+        "agreement_bonus": pick("agreement_bonus", "agree_bonus", default=0.08),
+        "disagreement_penalty": pick("disagreement_penalty", "disagree_penalty", default=0.22),
+        "evidence_bonus_per_item": pick("evidence_bonus_per_item", "evidence_per_item", default=0.024),
+        "evidence_bonus_max": pick("evidence_bonus_max", "evidence_cap", default=0.12),
+        "risk_penalty_per_item": pick("risk_penalty_per_item", "risk_per_item", default=0.028),
+        "risk_penalty_max": pick("risk_penalty_max", "risk_cap", default=0.14),
+        "source_bias_penalty": pick("source_bias_penalty", default=0.10),
+        "confidence_min": pick("confidence_min", default=0.05),
+        "confidence_max": pick("confidence_max", default=0.95),
+        "hold_override_min_confidence": pick("hold_override_min_confidence", "override_min_confidence", default=0.58),
+        "hold_override_min_evidence_or_risks": pick(
+            "hold_override_min_evidence_or_risks", "override_min_evidence_hold", default=2
+        ),
+        "flip_override_min_confidence": pick(
+            "flip_override_min_confidence", "override_min_confidence_flip", default=0.64
+        ),
+        "flip_override_min_evidence": pick("flip_override_min_evidence", "override_min_evidence_flip", default=3),
+        "stop_loss_by_urgency": pick("stop_loss_by_urgency", default={"HIGH": 3.5, "MEDIUM": 2.5, "LOW": 2.0}),
+    }
+
 
 
 def build_specialist_response_schema(symbol: str) -> Dict[str, Any]:
@@ -40,6 +86,9 @@ def build_specialist_response_schema(symbol: str) -> Dict[str, Any]:
             "exposure_type",
             "symbol_relevance",
             "source_count",
+            "bullish_count",
+            "bearish_count",
+            "neutral_count",
             "trading_type",
         ],
         "properties": {
@@ -83,6 +132,9 @@ def build_specialist_response_schema(symbol: str) -> Dict[str, Any]:
                 },
             },
             "source_count": {"type": "integer"},
+            "bullish_count": {"type": "integer"},
+            "bearish_count": {"type": "integer"},
+            "neutral_count": {"type": "integer"},
             "trading_type": {
                 "type": "string",
                 "enum": ["SCALP", "SWING", "POSITION", "VOLATILE_EVENT"],
@@ -151,6 +203,8 @@ class SentimentAnalysisResponse(BaseModel):
     prompt_used: str = ""
     raw_model_response: str = ""
     parsed_payload: Dict[str, Any] = Field(default_factory=dict)
+    has_fresh_news: bool = False
+    earliest_unpublished_article_ts: Optional[str] = None
 
 
 # Module-level keyword cache keyed by symbol (uppercase).
@@ -370,6 +424,18 @@ class SentimentEngine:
         active_symbol_price = context_data.get("active_symbol_price", 0.0)
         validation_context = context_data.get("validation_context", "")
         source_count = int(context_data.get("source_count", 0))
+        cluster_summary = str(context_data.get("cluster_summary") or "")
+        authoritative_source_count: Optional[int] = (
+            max(0, int(context_data["source_count"]))
+            if "source_count" in context_data and context_data.get("source_count") is not None
+            else None
+        )
+        has_fresh_news_flag: Optional[bool] = (
+            bool(context_data["has_fresh_news"])
+            if "has_fresh_news" in context_data and context_data.get("has_fresh_news") is not None
+            else None
+        )
+        earliest_unpublished_ts: Optional[str] = context_data.get("earliest_unpublished_article_ts")
 
         if specialist_symbol:
             # Lean single-symbol prompt — no cross-symbol rules or basket instructions
@@ -392,6 +458,7 @@ class SentimentEngine:
                 edgar_filing_context=edgar_filing_context,
                 proxy_context=proxy_context,
                 source_count=source_count,
+                cluster_summary=cluster_summary,
             )
         else:
             prompt = format_context_aware_prompt(
@@ -421,7 +488,14 @@ class SentimentEngine:
             force_json=True,
             response_schema=schema,
         )
-        parsed = self._parse_response(response_data, text_source)
+        parsed = self._parse_response(
+            response_data,
+            text_source,
+            authoritative_source_count=authoritative_source_count,
+            has_fresh_news=has_fresh_news_flag,
+            earliest_unpublished_article_ts=earliest_unpublished_ts,
+            specialist_symbol=specialist_symbol,
+        )
         parsed.prompt_used = prompt
         return parsed
 
@@ -477,20 +551,11 @@ class SentimentEngine:
             extraction: LLM-extracted facts dict.
             symbol: The symbol being scored.
             technical_indicators: Optional TA data for confidence modulation.
-            cloud_backend: When True, apply conservative-model overrides. Cloud-hosted
-                models (deepseek, gemma, etc.) are fine-tuned for safety and default
-                to noise/UNRELATED/false even for articles that passed Stage 1 filtering.
-                These overrides treat BROAD+ as relevant and downgrade UNRELATED to BROAD.
+            cloud_backend: Retained for signature compatibility; never overrides
+                UNRELATED/noise/relevant=False outputs.
         """
+        _ = cloud_backend
         event_type = SentimentEngine._normalize_event_type(str(extraction.get("event_type") or ""))
-        # Cloud-model override: they often default to event_type="noise" with zero
-        # substance/bluster counts even for articles that passed Stage 1 keyword
-        # filtering. Since Stage 1 confirmed topic relevance, override to macro_data.
-        if cloud_backend:
-            n_blu_raw = extraction.get("bluster_count")
-            n_sub_raw = extraction.get("substance_count")
-            if event_type == "noise" and (n_blu_raw is None or n_sub_raw is None or (int(n_blu_raw or 0) == 0 and int(n_sub_raw or 0) == 0)):
-                event_type = "macro_data"
         confirmed = bool(extraction.get("confirmed", False))
         # Prefer integer counts (new trimmed schema); fall back to array length
         # for snapshots saved under the old schema.
@@ -502,48 +567,123 @@ class SentimentEngine:
             n_sub = len(extraction.get("substance_phrases") or [])
         n_blu = max(0, int(n_blu))
         n_sub = max(0, int(n_sub))
-        source_count = max(1, min(10, int(extraction.get("source_count") or 2)))
 
-        sym_rel = (extraction.get("symbol_relevance") or {}).get(symbol, {})
+        sym_rel_map = extraction.get("symbol_relevance") or {}
+        sym_rel: Dict[str, Any] = {}
+        if isinstance(sym_rel_map, dict):
+            if symbol in sym_rel_map and isinstance(sym_rel_map[symbol], dict):
+                sym_rel = sym_rel_map[symbol]
+            else:
+                sym_upper = str(symbol or "").strip().upper()
+                for k, v in sym_rel_map.items():
+                    if str(k or "").strip().upper() == sym_upper and isinstance(v, dict):
+                        sym_rel = v
+                        break
         relevant = bool(sym_rel.get("relevant", False))
         direction = str(sym_rel.get("direction") or "neutral").lower()
         exposure_type = str(extraction.get("exposure_type") or "").upper()
         if exposure_type not in {"DIRECT", "INDIRECT", "BROAD", "UNRELATED"}:
             exposure_type = "DIRECT" if relevant else "UNRELATED"
-        # Cloud-model override: these models often return UNRELATED/relevant:false
-        # for articles that passed Stage 1 keyword filtering. Since Stage 1 confirmed
-        # topic relevance, downgrade UNRELATED to BROAD and mark it relevant.
-        if cloud_backend:
-            if exposure_type == "UNRELATED":
-                exposure_type = "BROAD"
-            if exposure_type == "BROAD" and not relevant:
-                relevant = True
-        # Broad-market ETFs are relevant to any non-UNRELATED macro news by definition.
-        # Qwen often returns relevant:false for SPY/QQQ even when exposure_type is DIRECT/BROAD,
-        # which crushes policy_score and confidence via the irrelevance multiplier.
+
+        raw_sc = extraction.get("source_count")
+        if raw_sc is None:
+            if isinstance(extraction.get("article_sentiments"), list) and len(extraction["article_sentiments"]) > 0:
+                source_count = min(10, len(extraction["article_sentiments"]))
+            elif exposure_type == "UNRELATED" or not relevant:
+                source_count = 0
+            else:
+                source_count = 1
+        else:
+            try:
+                source_count = max(0, min(10, int(raw_sc)))
+            except (TypeError, ValueError):
+                source_count = 0
+
+        # Broad-market ETFs treat genuine non-noise macro/broad events as relevant,
+        # but never promote UNRELATED or noise articles.
         _BROAD_MARKET_ETFS = {"SPY", "QQQ"}
-        if symbol.upper() in _BROAD_MARKET_ETFS and exposure_type != "UNRELATED":
+        if symbol.upper() in _BROAD_MARKET_ETFS and exposure_type != "UNRELATED" and event_type != "noise":
             relevant = True
+
         transmission_path = str(extraction.get("transmission_path") or "").strip()
         if not transmission_path:
             transmission_path = str(sym_rel.get("mechanism") or "").strip() or "No credible transmission path."
 
         _ss = _L["sentiment_scoring"]
 
+        # ── Multi-article directional consensus (F12) ─────────────────────────
+        min_net_bias = float(_ss.get("min_net_bias", 0.40))
+        consensus_inputs_present = False
+        consensus_failed = False
+        net_bias: Optional[float] = None
+        w_bull = 0.0
+        w_bear = 0.0
+        w_neut = 0.0
+
+        article_sentiments = extraction.get("article_sentiments")
+        if isinstance(article_sentiments, list) and len(article_sentiments) > 0:
+            consensus_inputs_present = True
+            for item in article_sentiments:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("relevant") is False or str(item.get("exposure_type") or "").upper() == "UNRELATED":
+                    continue
+                raw_w = item.get("weight", item.get("recency_weight", 1.0))
+                try:
+                    w = max(0.0, float(raw_w if raw_w is not None else 1.0))
+                except (TypeError, ValueError):
+                    w = 1.0
+                if w <= 0.0:
+                    continue
+                item_dir = str(item.get("direction") or "neutral").strip().lower()
+                if item_dir == "bullish":
+                    w_bull += w
+                elif item_dir == "bearish":
+                    w_bear += w
+                else:
+                    w_neut += w
+        elif any(
+            extraction.get(k) is not None
+            for k in ("bullish_count", "bearish_count", "neutral_count")
+        ):
+            consensus_inputs_present = True
+            try:
+                w_bull = max(0.0, float(extraction.get("bullish_count") or 0.0))
+            except (TypeError, ValueError):
+                w_bull = 0.0
+            try:
+                w_bear = max(0.0, float(extraction.get("bearish_count") or 0.0))
+            except (TypeError, ValueError):
+                w_bear = 0.0
+            try:
+                w_neut = max(0.0, float(extraction.get("neutral_count") or 0.0))
+            except (TypeError, ValueError):
+                w_neut = 0.0
+
+        total_w = w_bull + w_bear + w_neut
+        if consensus_inputs_present:
+            if total_w > 0.0:
+                net_bias = (w_bull - w_bear) / total_w
+                if net_bias >= min_net_bias:
+                    direction = "bullish"
+                elif net_bias <= -min_net_bias:
+                    direction = "bearish"
+                else:
+                    direction = "neutral"
+                    consensus_failed = True
+            elif isinstance(article_sentiments, list) and len(article_sentiments) > 0:
+                # All per-article items were explicitly irrelevant/UNRELATED.
+                net_bias = 0.0
+                direction = "neutral"
+                consensus_failed = True
+                relevant = False
+
         # ── Bluster score: −1 (pure rhetoric) → +1 (pure substance) ──────────
         # Uses a linear net-count formula instead of a ratio to produce a smooth
         # gradient rather than binary extremes. Each bluster phrase subtracts,
         # each substance phrase adds, scaled by per_item_weight.
-        #   n_sub=0, n_blu=0 →  0.0  (−0.15 unconfirmed)
-        #   n_sub=1, n_blu=0 → +0.33 (+0.18 unconfirmed)
-        #   n_sub=2, n_blu=0 → +0.66 (+0.51 unconfirmed)
-        #   n_sub=3, n_blu=0 → +1.0
-        #   n_sub=0, n_blu=1 → −0.33 (−0.48 unconfirmed)
         per_item_weight = float(_ss.get("bluster_per_item_weight", 0.33))
         raw_bluster = (n_sub - n_blu) * per_item_weight
-        # When both bluster AND substance are present, the article is hedging —
-        # apply the same skepticism penalty as unconfirmed events regardless of
-        # confirmed flag, since rhetorical hedging undermines substance credibility.
         if n_blu > 0 and n_sub > 0:
             raw_bluster -= _ss["unconfirmed_bluster_penalty"]
         if not confirmed:
@@ -551,17 +691,24 @@ class SentimentEngine:
         bluster_score = round(max(-1.0, min(1.0, raw_bluster)), 3)
 
         # ── Policy score: 0 (irrelevant noise) → 1 (major confirmed policy) ──
-        event_base: Dict[str, float] = dict(_ss["event_base_scores"])
-        base_policy = event_base.get(event_type, event_base["default"])
-        policy_score = base_policy * (1.0 if confirmed else _ss["unconfirmed_policy_multiplier"])
-        if source_count > 0:
-            source_factor = min(1.0, source_count / 3.0)
-            policy_score *= 0.65 + 0.35 * source_factor
-        if not relevant:
-            policy_score *= _ss["irrelevance_policy_multiplier"]
-        policy_cap = float((_ss.get("exposure_policy_caps") or {}).get(exposure_type, 1.0))
-        policy_score = min(policy_score, policy_cap)
-        policy_score = round(max(0.0, min(1.0, policy_score)), 3)
+        if exposure_type == "UNRELATED":
+            relevant = False
+            policy_score = 0.0
+        else:
+            event_base: Dict[str, float] = dict(_ss["event_base_scores"])
+            base_policy = event_base.get(event_type, event_base["default"])
+            policy_score = base_policy * (1.0 if confirmed else _ss["unconfirmed_policy_multiplier"])
+            if source_count > 0:
+                source_factor = min(1.0, source_count / 3.0)
+                policy_score *= 0.65 + 0.35 * source_factor
+            else:
+                # Zero fresh corroborating sources strongly damps policy backing.
+                policy_score *= 0.35
+            if not relevant:
+                policy_score *= _ss["irrelevance_policy_multiplier"]
+            policy_cap = float((_ss.get("exposure_policy_caps") or {}).get(exposure_type, 1.0))
+            policy_score = min(policy_score, policy_cap)
+            policy_score = round(max(0.0, min(1.0, policy_score)), 3)
 
         # ── Confidence: grows with source diversity and drops if irrelevant ───
         base_conf = _ss["confidence_base"] + (source_count / 10.0) * _ss["confidence_source_weight"]
@@ -576,53 +723,72 @@ class SentimentEngine:
             base_conf -= _ss["confidence_irrelevance_penalty"]
         if not confirmed:
             base_conf -= _ss["confidence_unconfirmed_penalty"]
+        if consensus_inputs_present and total_w > 0.0 and net_bias is not None:
+            if consensus_failed:
+                base_conf -= 0.20 * (1.0 - abs(net_bias))
+            elif min(w_bull, w_bear) > 0.0 or w_neut > 0.0:
+                dissent_share = (min(w_bull, w_bear) + 0.5 * w_neut) / total_w
+                base_conf -= min(0.25, 0.25 * dissent_share)
+
         confidence_cap = float((_ss.get("exposure_confidence_caps") or {}).get(exposure_type, _ss["confidence_max"]))
         base_conf = min(base_conf, confidence_cap)
-        # Don't apply the confidence floor for UNRELATED exposure — "no coverage
-        # found" should score near zero so the UI can distinguish it from a genuine
-        # weak signal. The floor only makes sense when there IS relevant coverage.
-        min_conf = _ss["confidence_min"] if exposure_type != "UNRELATED" else 0.0
-        confidence = round(max(min_conf, min(_ss["confidence_max"], base_conf)), 3)
+        if exposure_type == "UNRELATED":
+            min_conf = 0.0
+            confidence = 0.05 if source_count == 0 else round(min(0.15, max(0.0, base_conf)), 3)
+        elif source_count == 0:
+            min_conf = 0.0
+            confidence = round(min(0.30, max(0.0, base_conf)), 3)
+        else:
+            min_conf = _ss["confidence_min"]
+            confidence = round(max(min_conf, min(_ss["confidence_max"], base_conf)), 3)
 
         # ── Technical confidence modifier: align with traditional TA ──────────
-        # Compute the signal type first (needed for modifier direction), then
-        # apply the modifier. We compute a preliminary signal type here, apply
-        # the tech modifier, then recompute signal type with the adjusted confidence.
         _prelim_signal = "HOLD"
         _prelim_allow_bluster = (
             relevant
+            and event_type != "noise"
+            and source_count > 0
+            and not consensus_failed
             and exposure_type in {"DIRECT", "INDIRECT"}
             and direction != "bullish"
         )
-        if (bluster_score < _ss["bluster_short_threshold"]
-                and policy_score < _ss["policy_signal_threshold"]
-                and _prelim_allow_bluster):
-            _prelim_signal = "SHORT"
-        elif policy_score >= _ss["policy_signal_threshold"] and relevant:
-            if direction == "bullish" and confidence >= _ss["direction_confidence_min"]:
-                _prelim_signal = "LONG"
-            elif direction == "bearish" and confidence >= _ss["direction_confidence_min"]:
+        if (
+            exposure_type != "UNRELATED"
+            and source_count > 0
+            and not consensus_failed
+        ):
+            if (bluster_score < _ss["bluster_short_threshold"]
+                    and policy_score < _ss["policy_signal_threshold"]
+                    and _prelim_allow_bluster):
                 _prelim_signal = "SHORT"
+            elif policy_score >= _ss["policy_signal_threshold"] and relevant:
+                if direction == "bullish" and confidence >= _ss["direction_confidence_min"]:
+                    _prelim_signal = "LONG"
+                elif direction == "bearish" and confidence >= _ss["direction_confidence_min"]:
+                    _prelim_signal = "SHORT"
 
         tech_modifier = SentimentEngine.compute_technical_confidence_modifier(
             _prelim_signal, technical_indicators
         )
-        if tech_modifier != 0.0:
-            confidence = round(max(min_conf, min(_ss["confidence_max"], confidence + tech_modifier)), 3)
+        if tech_modifier != 0.0 and exposure_type != "UNRELATED":
+            adjusted_conf = max(min_conf, min(_ss["confidence_max"], confidence + tech_modifier))
+            if source_count == 0:
+                adjusted_conf = min(0.30, adjusted_conf)
+            confidence = round(adjusted_conf, 3)
 
         # ── Signal type: rule-based from scores and direction ─────────────────
         _min_mag = _ss["directional_score_min_magnitude"]
-        # bluster_short_threshold is intentionally more negative than the old -0.35
-        # to require stronger bluster before auto-triggering SHORT without policy backing
-        # Pure-rhetoric bearish overrides should only fire when the symbol has a
-        # credible, non-broad transmission path. Otherwise broad or unrelated
-        # headlines make the whole board look falsely bearish.
         allow_bluster_only_short = (
             relevant
+            and event_type != "noise"
+            and source_count > 0
+            and not consensus_failed
             and exposure_type in {"DIRECT", "INDIRECT"}
             and direction != "bullish"
         )
-        if (bluster_score < _ss["bluster_short_threshold"]
+        if exposure_type == "UNRELATED" or source_count == 0 or consensus_failed:
+            signal_type = "HOLD"
+        elif (bluster_score < _ss["bluster_short_threshold"]
                 and policy_score < _ss["policy_signal_threshold"]
                 and allow_bluster_only_short):
             signal_type = "SHORT"
@@ -637,12 +803,11 @@ class SentimentEngine:
             signal_type = "HOLD"
 
         # ── Directional score: signed magnitude for downstream signal gen ─────
+        bias_scale = abs(net_bias) if (net_bias is not None and total_w > 0.0) else 1.0
         if signal_type == "LONG":
-            directional_score = round(min(1.0, max(_min_mag, policy_score)), 3)
+            directional_score = round(min(1.0, max(_min_mag, policy_score * bias_scale)), 3)
         elif signal_type == "SHORT":
-            # Weighted blend: policy evidence (60%) + bluster magnitude (40%)
-            # Prevents pure rhetoric from producing a full-strength SHORT score
-            _short_mag = abs(bluster_score) * 0.4 + policy_score * 0.6
+            _short_mag = (abs(bluster_score) * 0.4 + policy_score * 0.6) * bias_scale
             directional_score = round(max(-1.0, min(-_min_mag, -_short_mag)), 3)
         else:
             directional_score = 0.0
@@ -663,9 +828,12 @@ class SentimentEngine:
             "directional_score": directional_score,
             "impact_severity":  impact_severity,
             "is_bluster":       bluster_score < _ss["bluster_detection_threshold"],
-            "is_policy_change": policy_score >= _ss["policy_change_threshold"] and relevant,
+            "is_policy_change": exposure_type != "UNRELATED" and policy_score >= _ss["policy_change_threshold"] and relevant,
             "exposure_type":    exposure_type,
             "transmission_path": transmission_path,
+            "source_count":     source_count,
+            "net_bias":         round(net_bias, 3) if net_bias is not None else None,
+            "consensus_failed": consensus_failed,
         }
 
     @staticmethod
@@ -759,7 +927,7 @@ class SentimentEngine:
         LLM provides the categorical signal and lists of evidence/risks.
         Python converts those counts into a calibrated confidence float.
         """
-        _rt = _L["red_team"]
+        _rt = _red_team_cfg()
         base = _rt["confidence_base"]
         # Agreement with blue team adds confidence; disagreement reduces it
         if adjusted_signal.upper() == blue_signal.upper():
@@ -780,7 +948,7 @@ class SentimentEngine:
         Floored at the min_stop_loss_pct (2%) so no signal can ever
         recommend a sub-2% stop.
         """
-        raw = _L["red_team"]["stop_loss_by_urgency"].get(
+        raw = _red_team_cfg()["stop_loss_by_urgency"].get(
             str(adjusted_urgency).upper(), 2.5
         )
         try:
@@ -813,12 +981,16 @@ class SentimentEngine:
 
         evidence_count = len(evidence or [])
         risk_count = len(key_risks or [])
-        _rt = _L["red_team"]
+        _rt = _red_team_cfg()
         if normalized_adjusted == "HOLD":
+            # A HOLD veto only moves the book toward cash, so it is gated on
+            # the strength of the case (evidence / identified risks), not on
+            # the disagreement-penalised confidence — that number is capped
+            # below the 0.58 floor for any disagreeing review and would make
+            # the red team unable to ever veto a trade.
             return (
-                confidence >= _rt["hold_override_min_confidence"]
-                and (evidence_count >= _rt["hold_override_min_evidence_or_risks"]
-                     or risk_count >= _rt["hold_override_min_evidence_or_risks"])
+                evidence_count >= _rt["hold_override_min_evidence_or_risks"]
+                or risk_count >= _rt["hold_override_min_evidence_or_risks"]
             )
         return (
             confidence >= _rt["flip_override_min_confidence"]
@@ -1144,9 +1316,9 @@ class SentimentEngine:
         except Exception as exc:
             print(f"Stage 1: keyword generation failed for {sym} ({exc}) — using ticker name as fallback")
 
-        # Fallback: use the ticker in both common forms plus a handful of generic
-        # equity-news terms so at least broad macro articles can be matched.
-        fallback = [sym.lower(), sym.upper(), "earnings", "revenue", "guidance", "analyst"]
+        # Fallback: only use the ticker symbol itself — never generic earnings/analyst
+        # words that cause unrelated company articles to leak into this symbol.
+        fallback = list(dict.fromkeys([sym.lower(), sym.upper()]))
         _keyword_cache[sym] = fallback
         _keyword_trace_cache[sym] = {
             "symbol": sym,
@@ -1195,75 +1367,60 @@ class SentimentEngine:
             proxy_terms_by_symbol[sym] = list(kws)
             all_terms.update(kws)
 
-        # Normalized keyword matching — milliseconds, no model needed
-        expanded_terms = expand_proxy_terms_for_matching(list(all_terms))
-        keyword_relevant: List[Any] = []
-        for post in posts:
-            blob = normalize_text_for_matching(
-                " ".join([
-                    str(getattr(post, 'title', '') or ''),
-                    str(getattr(post, 'summary', '') or ''),
-                    str(getattr(post, 'content', '') or ''),
-                    " ".join(getattr(post, 'keywords', None) or []),
-                ])
-            )
-            if any(term in blob for term in expanded_terms):
-                keyword_relevant.append(post)
-
-        # Minimum coverage threshold: if keyword matching retains fewer than 10% of
-        # articles, fall back to the full pool. This prevents the pipeline from
-        # collapsing to 1 article when 332 were fetched — the proxy terms are
-        # intentionally narrow and may miss general market news that Stage 2's
-        # per-symbol specialist can still analyze.
-        MIN_COVERAGE_RATIO = 0.10
-        if keyword_relevant and len(keyword_relevant) / max(1, len(posts)) >= MIN_COVERAGE_RATIO:
-            filtered = keyword_relevant
-            print(
-                f"Stage 1 keyword filter: {len(keyword_relevant)}/{len(posts)} articles matched"
-                f" | using keyword matches"
-            )
-        else:
-            filtered = posts
-            print(
-                f"Stage 1 keyword filter: {len(keyword_relevant)}/{len(posts)} articles matched"
-                f" | below {MIN_COVERAGE_RATIO:.0%} coverage — using all {len(posts)} articles to avoid starvation"
+        def _post_blob(post: Any) -> str:
+            if isinstance(post, dict):
+                title = post.get("title", "") or ""
+                summary = post.get("summary", "") or ""
+                content = post.get("content", "") or ""
+                kws_val = post.get("keywords") or []
+            else:
+                title = getattr(post, "title", "") or ""
+                summary = getattr(post, "summary", "") or ""
+                content = getattr(post, "content", "") or ""
+                kws_val = getattr(post, "keywords", None) or []
+            return normalize_text_for_matching(
+                " ".join([str(title), str(summary), str(content), " ".join(kws_val)])
             )
 
-        # Build per-symbol article subsets and exposure-quality hints in one pass.
-        # posts_by_symbol[sym] contains only articles that matched sym's own proxy
-        # terms — a much tighter pool than the global union used previously.
-        # Stage 2 passes this subset to each specialist instead of the shared pool,
-        # so NVDA only analyses articles about chips/AI/export bans, not SPY macro.
+        # Precompute normalized blobs once per post.
+        post_blobs_by_id: Dict[int, str] = {id(post): _post_blob(post) for post in posts}
+
+        # Build per-symbol article subsets first using post_matches_symbol_proxy_terms
+        # (so explicit is_macro=False suppresses macro-keyword hits on index ETFs
+        # from BOTH posts_by_symbol AND filtered_posts).
         exposure_hints_by_symbol: Dict[str, str] = {}
         posts_by_symbol: Dict[str, List[Any]] = {}
+        matched_post_ids: set[int] = set()
         for sym, terms in proxy_terms_by_symbol.items():
             if not terms:
-                exposure_hints_by_symbol[sym] = "BROAD"
                 posts_by_symbol[sym] = []
                 continue
             sym_expanded = expand_proxy_terms_for_matching(terms)
             sym_posts = [
-                post for post in filtered
-                if any(
-                    t in normalize_text_for_matching(
-                        " ".join([
-                            str(getattr(post, 'title', '') or ''),
-                            str(getattr(post, 'summary', '') or ''),
-                            str(getattr(post, 'content', '') or ''),
-                            " ".join(getattr(post, 'keywords', None) or []),
-                        ])
-                    )
-                    for t in sym_expanded
-                )
+                post for post in posts
+                if post_matches_symbol_proxy_terms(post, post_blobs_by_id[id(post)], sym, sym_expanded)
             ]
             posts_by_symbol[sym] = sym_posts
-            ratio = len(sym_posts) / max(1, len(filtered))
-            if ratio >= 0.5:
-                exposure_hints_by_symbol[sym] = "DIRECT"
-            elif ratio >= 0.15:
-                exposure_hints_by_symbol[sym] = "INDIRECT"
+            matched_post_ids.update(id(p) for p in sym_posts)
+
+        filtered: List[Any] = [post for post in posts if id(post) in matched_post_ids]
+        print(
+            f"Stage 1 keyword filter: {len(filtered)}/{len(posts)} articles matched"
+            f" | strict isolation (no raw-pool fallback)"
+        )
+
+        for sym in proxy_terms_by_symbol:
+            sym_posts = posts_by_symbol.get(sym, [])
+            if not sym_posts:
+                exposure_hints_by_symbol[sym] = "UNRELATED"
             else:
-                exposure_hints_by_symbol[sym] = "BROAD"
+                ratio = len(sym_posts) / max(1, len(filtered))
+                if ratio >= 0.5:
+                    exposure_hints_by_symbol[sym] = "DIRECT"
+                elif ratio >= 0.15:
+                    exposure_hints_by_symbol[sym] = "INDIRECT"
+                else:
+                    exposure_hints_by_symbol[sym] = "BROAD"
 
         per_sym_summary = " | ".join(
             f"{sym}: {len(posts_by_symbol.get(sym, []))} articles ({exposure_hints_by_symbol.get(sym, '?')})"
@@ -1279,22 +1436,20 @@ class SentimentEngine:
             term_counts: Dict[str, int] = {}
             source_counts: Dict[str, int] = {}
             for post in sym_posts:
-                blob = normalize_text_for_matching(
-                    " ".join([
-                        str(getattr(post, "title", "") or ""),
-                        str(getattr(post, "summary", "") or ""),
-                        str(getattr(post, "content", "") or ""),
-                        " ".join(getattr(post, "keywords", None) or []),
-                    ])
+                blob = post_blobs_by_id.get(id(post)) or _post_blob(post)
+                if sym.upper() in INDEX_ETF_SYMBOLS and post_has_explicit_non_macro_flag(post):
+                    if term_matches_blob(sym.lower(), blob):
+                        term_counts[sym.lower()] = term_counts.get(sym.lower(), 0) + 1
+                else:
+                    for t in sym_expanded:
+                        if term_matches_blob(t, blob):
+                            term_counts[t] = term_counts.get(t, 0) + 1
+                src_val = (
+                    (post.get("source") or post.get("feed_name"))
+                    if isinstance(post, dict)
+                    else (getattr(post, "source", None) or getattr(post, "feed_name", None))
                 )
-                for t in sym_expanded:
-                    if t in blob:
-                        term_counts[t] = term_counts.get(t, 0) + 1
-                src = str(
-                    getattr(post, "source", None)
-                    or getattr(post, "feed_name", None)
-                    or "unknown"
-                )
+                src = str(src_val or "unknown")
                 source_counts[src] = source_counts.get(src, 0) + 1
             top_terms = sorted(term_counts.items(), key=lambda x: -x[1])[:10]
             keyword_attribution_by_symbol[sym] = {
@@ -1551,7 +1706,11 @@ class SentimentEngine:
     def _parse_response(
         self,
         ollama_response: Dict[str, Any],
-        text_source: str
+        text_source: str,
+        authoritative_source_count: Optional[int] = None,
+        has_fresh_news: Optional[bool] = None,
+        earliest_unpublished_article_ts: Optional[str] = None,
+        specialist_symbol: Optional[str] = None,
     ) -> SentimentAnalysisResponse:
         """
         Parse Ollama response into structured data.
@@ -1579,14 +1738,26 @@ class SentimentEngine:
             "event_type" in data and "confirmed" in data
         )
 
+        # Enforce Python-computed unique fresh source count when supplied by SentimentService.
+        if is_extraction_format and isinstance(data, dict) and authoritative_source_count is not None:
+            data["source_count"] = max(0, int(authoritative_source_count))
+        if isinstance(data, dict):
+            if has_fresh_news is not None:
+                data["has_fresh_news"] = bool(has_fresh_news)
+            if earliest_unpublished_article_ts is not None:
+                data["earliest_unpublished_article_ts"] = earliest_unpublished_article_ts
+
         # Extract symbol early for debug logging (safe — dict .get() never throws)
-        sym_keys = list((data.get("symbol_relevance") or {}).keys())
-        symbol_for_scoring = sym_keys[0] if sym_keys else ""
+        sym_rel_dict = data.get("symbol_relevance")
+        sym_keys = list(sym_rel_dict.keys()) if isinstance(sym_rel_dict, dict) else []
+        if specialist_symbol and str(specialist_symbol).strip():
+            symbol_for_scoring = str(specialist_symbol).strip().upper()
+        else:
+            symbol_for_scoring = str(sym_keys[0]).strip().upper() if sym_keys else ""
 
         # Always print a compact debug line with the symbol, regardless of format
 
-        # Determine if we're using a cloud backend for cloud-model-specific overrides
-        _is_cloud = getattr(self, "inference_backend", "ollama") in ("openai", "vllm")
+        _is_cloud = getattr(self, "inference_backend", "ollama") in ("openai", "vllm", "omlx")
 
         # Always compute and print scores (unconditional, error-tolerant)
         try:
@@ -1707,6 +1878,12 @@ class SentimentEngine:
             symbol_impacts=data.get("symbol_impacts", {}) or {},
             raw_model_response=raw_text,
             parsed_payload=data,
+            has_fresh_news=bool(has_fresh_news) if has_fresh_news is not None else bool(data.get("has_fresh_news", False)),
+            earliest_unpublished_article_ts=(
+                earliest_unpublished_article_ts
+                if earliest_unpublished_article_ts is not None
+                else data.get("earliest_unpublished_article_ts")
+            ),
         )
 
     @staticmethod
@@ -1730,11 +1907,25 @@ class SentimentEngine:
         if analyst_writeup:
             return analyst_writeup
 
-        symbol = ""
         sym_rel_root = data.get("symbol_relevance") or {}
+        symbol = str(signal.get("entry_symbol") or "").strip()
+        sym_rel: Dict[str, Any] = {}
         if isinstance(sym_rel_root, dict) and sym_rel_root:
-            symbol = next(iter(sym_rel_root.keys()), "")
-        sym_rel = sym_rel_root.get(symbol, {}) if symbol else {}
+            if symbol and symbol in sym_rel_root and isinstance(sym_rel_root[symbol], dict):
+                sym_rel = sym_rel_root[symbol]
+            elif symbol:
+                sym_upper = symbol.upper()
+                for k, v in sym_rel_root.items():
+                    if str(k or "").strip().upper() == sym_upper and isinstance(v, dict):
+                        sym_rel = v
+                        break
+            if not sym_rel:
+                first_key = next(iter(sym_rel_root.keys()), "")
+                if not symbol:
+                    symbol = str(first_key or "").strip()
+                first_val = sym_rel_root.get(first_key, {})
+                if isinstance(first_val, dict):
+                    sym_rel = first_val
 
         event_type = str(data.get("event_type") or "").replace("_", " ") or "event"
         confirmed = bool(data.get("confirmed", False))

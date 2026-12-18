@@ -20,32 +20,26 @@ LIVE_BASE  = "https://api.alpaca.markets"
 _ET = ZoneInfo("America/New_York")
 
 # ── Inverse ETF mapping ────────────────────────────────────────────────────────
-# Maps stock/sector tickers to their corresponding inverse ETFs.
-# When a SHORT signal is generated for a stock we can't short, we instead buy
-# the inverse ETF to express the bearish view.
+# Maps index/sector/liquid single-stock tickers to their true inverse ETFs.
+# When a SHORT signal is generated for a ticker we can't short, we instead buy
+# the true inverse ETF to express the bearish view. Unmapped tickers are
+# skipped when short selling is disabled (never routed to mismatched proxies).
 INVERSE_ETF_MAP: Dict[str, str] = {
-    # Tech / semiconductors
-    "NVDA": "PSQ",
-    "AMD": "PSQ",
-    "SMCI": "PSQ",
-    "AVGO": "PSQ",
-    "INTC": "PSQ",
-    # Broad tech sector
-    "AAPL": "PSQ",
-    "MSFT": "PSQ",
-    "GOOGL": "PSQ",
-    "META": "PSQ",
-    "TSLA": "SQQQ",  # High beta, map to Nasdaq inverse
-    # Crypto-related
-    "COIN": "BITI",
-    "MSTR": "BITI",
-    # Market-beta hedges
-    "SPY": "SPXS",   # 3x daily short S&P 500
-    "QQQ": "SPXS",   # 3x daily short Nasdaq-100 (also covered by SPXS)
-    "DIA": "SPXS",   # 3x daily short Dow
-    # Sector-specific inverses
-    "XLF": "SPXS",   # Financials -> broad market hedge
-    "XLE": "RWM",    # Energy -> Russell 2000 inverse
+    # Index / broad market inverses
+    "SPY": "SPXS",    # 3x daily short S&P 500
+    "QQQ": "PSQ",     # 1x daily short Nasdaq-100
+    "DIA": "DXD",     # 2x daily short Dow
+    "IWM": "RWM",     # 1x daily short Russell 2000
+    # Sector inverses (XLE intentionally omitted — no true 1x inverse; skip when shorting disabled)
+    "XLF": "SEF",     # 1x daily short Financials
+    "SOXX": "SOXS",   # 3x daily short Semiconductors
+    # Crypto / Bitcoin proxies
+    "IBIT": "BITI",   # 1x daily short Bitcoin futures
+    "COIN": "BITI",   # Crypto equity -> Bitcoin inverse
+    "MSTR": "BITI",   # Bitcoin treasury proxy -> Bitcoin inverse
+    # Liquid single-stock inverses (unmapped stocks skip when shorting is disabled)
+    "TSLA": "TSLS",   # 1x daily short TSLA
+    "NVDA": "NVDS",   # Short NVDA inverse ETF
 }
 
 _TERMINAL_STATUSES = frozenset({"filled", "cancelled", "expired", "rejected", "error"})
@@ -194,6 +188,9 @@ class AlpacaBroker:
         limit_price: Optional[float] = None,
         extended_hours: bool = False,
         client_order_id: Optional[str] = None,
+        order_class: Optional[str] = None,
+        stop_loss: Optional[Dict[str, Any]] = None,
+        take_profit: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
             "symbol":        symbol.upper(),
@@ -203,7 +200,7 @@ class AlpacaBroker:
         }
         if extended_hours:
             # Alpaca requires limit orders + explicit qty for extended hours.
-            # Notional/fractional is not supported outside regular hours.
+            # Notional/fractional and bracket/oto orders are not supported outside regular hours.
             payload["extended_hours"] = True
             payload["type"] = "limit"
             payload["time_in_force"] = "day"
@@ -212,10 +209,28 @@ class AlpacaBroker:
             if qty:
                 payload["qty"] = self._qty_str(qty)
         else:
-            if notional is not None:
-                payload["notional"] = str(round(notional, 2))
-            elif qty is not None:
-                payload["qty"] = self._qty_str(qty)
+            if order_class in {"bracket", "oto"}:
+                payload["order_class"] = order_class
+                if qty is not None:
+                    payload["qty"] = str(int(qty)) if float(qty).is_integer() else self._qty_str(qty)
+                elif notional is not None:
+                    payload["notional"] = str(round(notional, 2))
+                if stop_loss and stop_loss.get("stop_price") is not None:
+                    sl_payload: Dict[str, str] = {
+                        "stop_price": f"{round(float(stop_loss['stop_price']), 2):.2f}"
+                    }
+                    if stop_loss.get("limit_price") is not None:
+                        sl_payload["limit_price"] = f"{round(float(stop_loss['limit_price']), 2):.2f}"
+                    payload["stop_loss"] = sl_payload
+                if order_class == "bracket" and take_profit and take_profit.get("limit_price") is not None:
+                    payload["take_profit"] = {
+                        "limit_price": f"{round(float(take_profit['limit_price']), 2):.2f}"
+                    }
+            else:
+                if notional is not None:
+                    payload["notional"] = str(round(notional, 2))
+                elif qty is not None:
+                    payload["qty"] = self._qty_str(qty)
         if limit_price is not None and order_type == "limit":
             payload["limit_price"] = str(round(limit_price, 2))
         if client_order_id:
@@ -816,6 +831,7 @@ def _has_conflicting_live_position(
     broker: "AlpacaBroker",
     execution_ticker: str,
     signal_type: str,
+    bucket_map: Optional[Dict[str, tuple]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Check if there's a conflicting live position for the same underlying family.
 
@@ -830,20 +846,28 @@ def _has_conflicting_live_position(
     PSQ), so a hedge ETF bought against a stock signal (e.g. PSQ for a NVDA
     short) is still recognized as opposing a QQQ-family long (e.g. TQQQ).
     """
-    from services.trading_instruments import build_ticker_bucket_map
+    from services.trading_instruments import INSTRUMENT_SPECS, build_ticker_bucket_map
 
     ticker = str(execution_ticker or "").upper().strip()
-    bucket_map = build_ticker_bucket_map()
+    if bucket_map is None:
+        bucket_map = build_ticker_bucket_map()
+    sig_upper = str(signal_type or "").upper().strip()
 
     info = bucket_map.get(ticker)
-    if not info:
-        # Not a known instrument — check if the ticker itself is open
-        live_pos = _get_live_symbol_position(broker, ticker)
-        if live_pos and live_pos.get("qty", 0) > 0:
-            return live_pos
-        return None
-
-    underlying, ticker_bucket = info
+    if info:
+        underlying, ticker_bucket = info
+        if ticker in INSTRUMENT_SPECS or ticker == underlying:
+            ticker_bucket = "bear" if sig_upper == "SHORT" else "bull"
+    else:
+        if any(fam == ticker for fam, _ in bucket_map.values()):
+            underlying = ticker
+            ticker_bucket = "bear" if sig_upper == "SHORT" else "bull"
+        else:
+            # Not a known instrument — check if the ticker itself is open
+            live_pos = _get_live_symbol_position(broker, ticker)
+            if live_pos and live_pos.get("qty", 0) > 0:
+                return live_pos
+            return None
 
     # Get all live positions
     all_positions = _get_all_live_positions(broker)
@@ -855,11 +879,22 @@ def _has_conflicting_live_position(
             continue  # Skip the position we're about to open
 
         pos_info = bucket_map.get(pos_ticker)
-        if not pos_info or pos_info[0] != underlying:
+        pos_side = str(pos.get("side") or "").lower()
+        if pos_info:
+            pos_underlying, pos_bucket = pos_info
+            if (pos_ticker in INSTRUMENT_SPECS or pos_ticker == pos_underlying) and pos_side in {"long", "short"}:
+                pos_bucket = "bull" if pos_side == "long" else "bear"
+        elif pos_ticker == underlying and pos_side in {"long", "short"}:
+            pos_underlying = underlying
+            pos_bucket = "bull" if pos_side == "long" else "bear"
+        else:
             continue  # Different (or unknown) family — no conflict
 
+        if pos_underlying != underlying:
+            continue
+
         # Same family — check for opposing direction
-        if pos_info[1] != ticker_bucket:
+        if pos_bucket != ticker_bucket:
             return pos  # Opposing bull/bear for same underlying family
 
     return None
@@ -1210,11 +1245,25 @@ def _sync_alpaca_fill_to_paper_trade(db, order) -> None:
     if fill_price <= 0:
         return
 
+    parsed_fill_qty: Optional[float] = None
+    if fill_qty is not None:
+        try:
+            _fq = float(fill_qty)
+            if _fq > 0:
+                parsed_fill_qty = _fq
+        except (TypeError, ValueError):
+            parsed_fill_qty = None
+
     # Determine if we've already synced this fill (avoid duplicate updates)
     already_synced = False
     if side == "buy" and pt.entry_price is not None:
         try:
-            already_synced = abs(float(pt.entry_price) - fill_price) < 0.01
+            price_matches = abs(float(pt.entry_price) - fill_price) < 0.01
+            if parsed_fill_qty is not None and pt.shares is not None:
+                shares_match = abs(float(pt.shares) - parsed_fill_qty) < 1e-6
+                already_synced = price_matches and shares_match
+            else:
+                already_synced = price_matches
         except (TypeError, ValueError):
             already_synced = False
     elif side == "sell" and pt.exit_price is not None:
@@ -1229,12 +1278,10 @@ def _sync_alpaca_fill_to_paper_trade(db, order) -> None:
     if side == "buy":
         # Update entry_price to actual Alpaca fill price
         pt.entry_price = fill_price
-        # Update shares if we have a filled qty
-        if fill_qty is not None:
-            try:
-                pt.shares = float(fill_qty)
-            except (TypeError, ValueError):
-                pass
+        # Update shares and amount if we have a filled qty
+        if parsed_fill_qty is not None:
+            pt.shares = parsed_fill_qty
+            pt.amount = round(parsed_fill_qty * fill_price, 2)
         print(
             f"[alpaca] sync: PaperTrade {paper_trade_id} ({pt.execution_ticker}) "
             f"entry_price -> ${fill_price:.4f} (Alpaca fill)"
@@ -1387,6 +1434,8 @@ def maybe_execute_alpaca_order(db, paper_trade, event: str, config) -> None:
         return
 
     symbol       = str(getattr(paper_trade, "execution_ticker", "") or getattr(paper_trade, "underlying", "")).upper()
+    orig_symbol  = symbol
+    remapped_to_inverse = False
     signal_type  = str(getattr(paper_trade, "signal_type", "LONG")).upper()
     notional     = float(getattr(paper_trade, "amount", 100.0) or 100.0)
     shares       = float(getattr(paper_trade, "shares", 0.0) or 0.0)
@@ -1394,6 +1443,21 @@ def maybe_execute_alpaca_order(db, paper_trade, event: str, config) -> None:
     paper_id     = getattr(paper_trade, "id", None)
     direct_short = _is_direct_short(paper_trade)
     allow_short  = bool(getattr(config, "alpaca_allow_short_selling", False))
+
+    # Resolve SHORT -> inverse ETF mapping before live-symbol config and position
+    # lookups so both "open" and "close" inspect/trade the actual inverse ETF.
+    unmapped_short = False
+    if direct_short and not allow_short:
+        underlying_ticker = str(getattr(paper_trade, "underlying", symbol) or symbol).upper()
+        inverse_etf = INVERSE_ETF_MAP.get(underlying_ticker)
+        if inverse_etf:
+            symbol = inverse_etf
+            remapped_to_inverse = (symbol != orig_symbol)
+        else:
+            unmapped_short = True
+
+    is_short_sell = direct_short and not remapped_to_inverse
+
     live_pos = _get_live_symbol_position(broker, symbol)
     live_side = str((live_pos or {}).get("side") or "").lower()
     live_value = (live_pos or {}).get("market_value")
@@ -1403,7 +1467,7 @@ def maybe_execute_alpaca_order(db, paper_trade, event: str, config) -> None:
         _record_alpaca_order_skip(
             db,
             paper_id,
-            "buy" if not direct_short else "sell",
+            "buy" if not is_short_sell else "sell",
             symbol,
             notional,
             broker.mode,
@@ -1419,7 +1483,7 @@ def maybe_execute_alpaca_order(db, paper_trade, event: str, config) -> None:
         live_side=live_side,
     )
     if conviction_block:
-        side_hint = "buy" if (event == "open" and not direct_short) else "sell"
+        side_hint = "buy" if (event == "open" and not is_short_sell) else "sell"
         _record_alpaca_order_skip(
             db, paper_id, side_hint, symbol,
             notional if event == "open" else None,
@@ -1434,8 +1498,8 @@ def maybe_execute_alpaca_order(db, paper_trade, event: str, config) -> None:
     # P&L exits are managed by the paper-trading trailing-stop system;
     # those closes propagate to Alpaca when the paper trade closes.
     if event == "open" and execution_mode == "live" and live_side:
-        _want_long         = (signal_type == "LONG")
-        _want_short_direct = direct_short and allow_short
+        _want_long         = (signal_type == "LONG") or remapped_to_inverse
+        _want_short_direct = is_short_sell and allow_short
         _conflict = (
             (live_side == "long"  and _want_short_direct) or
             (live_side == "short" and _want_long)
@@ -1502,32 +1566,26 @@ def maybe_execute_alpaca_order(db, paper_trade, event: str, config) -> None:
         if is_fixed and configured_notional_value > 0:
             notional = configured_notional_value
 
-        if direct_short:
+        if is_short_sell:
             if not allow_short:
-                # ── Map to inverse ETF ────────────────────────────────────
-                # Look up the underlying ticker in the inverse ETF map.
-                # If found, buy the inverse ETF instead of shorting the stock.
-                underlying_ticker = str(getattr(paper_trade, "underlying", symbol)).upper()
-                inverse_etf = INVERSE_ETF_MAP.get(underlying_ticker)
-                if inverse_etf:
-                    symbol = inverse_etf
-                    side = "buy"
-                    print(
-                        f"[alpaca] SHORT→inverse ETF: {underlying_ticker} → buying {inverse_etf} "
-                        f"(${notional:.2f}, paper_id={paper_id})"
-                    )
-                else:
-                    print(f"[alpaca] skipping direct short on {symbol}: alpaca_allow_short_selling disabled")
-                    _record_alpaca_order_error(
-                        db, paper_id, "sell", symbol, notional,
-                        f"short selling disabled; no inverse ETF mapped for {symbol}",
-                        broker.mode,
-                    )
-                    return
+                # unmapped_short is guaranteed True here because mapped shorts
+                # resolved to remapped_to_inverse=True (is_short_sell=False).
+                print(f"[alpaca] skipping direct short on {symbol}: alpaca_allow_short_selling disabled")
+                _record_alpaca_order_error(
+                    db, paper_id, "sell", symbol, notional,
+                    f"short selling disabled; no inverse ETF mapped for {symbol}",
+                    broker.mode,
+                )
+                return
             else:
                 side = "sell"   # real Alpaca short-sell
         else:
             side = "buy"    # long, or buying the inverse ETF for a short signal
+            if remapped_to_inverse:
+                print(
+                    f"[alpaca] SHORT→inverse ETF: {orig_symbol} → buying {symbol} "
+                    f"(${notional:.2f}, paper_id={paper_id})"
+                )
 
         # ── Dynamic notional capping (Option C #1) ───────────────────────
         # Cap notional to min(configured_notional, buying_power * 0.95)
@@ -1589,7 +1647,7 @@ def maybe_execute_alpaca_order(db, paper_trade, event: str, config) -> None:
         }
     elif event == "close":
         # Closing a direct short means buying back to cover; everything else is a sell
-        side = "buy" if direct_short else "sell"
+        side = "buy" if is_short_sell else "sell"
 
     if event == "close":
         # Guard: only close if a live open order was actually placed for this trade.
@@ -1624,7 +1682,7 @@ def maybe_execute_alpaca_order(db, paper_trade, event: str, config) -> None:
             _record_alpaca_order_skip(
                 db,
                 paper_id,
-                "sell" if not direct_short else "buy",
+                "sell" if not is_short_sell else "buy",
                 symbol,
                 None,
                 broker.mode,
@@ -1670,16 +1728,40 @@ def maybe_execute_alpaca_order(db, paper_trade, event: str, config) -> None:
         # For close orders, use min(paper_shares, available_shares_from_alpaca)
         # and skip if available_shares <= 0 (position held by other orders).
         # Also skip if available_shares is dust-level (Alpaca requires qty > 0).
-        if broker.mode == "live":
+        if broker.mode in {"live", "paper"}:
             available_shares = _get_available_shares_for_close(broker, symbol)
             if available_shares is not None:
+                if available_shares <= 0 and hasattr(broker, "get_pending_orders") and hasattr(broker, "cancel_order"):
+                    try:
+                        close_side_expected = "buy" if is_short_sell else "sell"
+                        pending_orders = broker.get_pending_orders() or []
+                        cancelled_any = False
+                        for po in pending_orders:
+                            po_sym = str(po.get("symbol") or "").upper()
+                            po_side = str(po.get("side") or "").lower()
+                            po_type = str(po.get("type") or "").lower()
+                            po_id = po.get("id")
+                            if (
+                                po_sym == symbol
+                                and po_id
+                                and (po_side == close_side_expected or po_type in {"stop", "stop_limit", "limit"})
+                            ):
+                                broker.cancel_order(po_id)
+                                cancelled_any = True
+                        if cancelled_any:
+                            _time.sleep(0.5)
+                            rechecked = _get_available_shares_for_close(broker, symbol)
+                            if rechecked is not None:
+                                available_shares = rechecked
+                    except Exception as _cancel_exc:
+                        print(f"[alpaca] failed to cancel resting protective orders for {symbol}: {_cancel_exc}")
                 if available_shares <= 0:
                     print(
                         f"[alpaca] skipping close for {symbol} (paper_id={paper_id}): "
                         f"available_shares={available_shares} (position held by other orders)"
                     )
                     _record_alpaca_order_skip(
-                        db, paper_id, "sell" if not direct_short else "buy", symbol,
+                        db, paper_id, "sell" if not is_short_sell else "buy", symbol,
                         None, broker.mode,
                         f"available_shares={available_shares} (position held by other orders)",
                     )
@@ -1693,7 +1775,7 @@ def maybe_execute_alpaca_order(db, paper_trade, event: str, config) -> None:
                         f"— treating as already closed"
                     )
                     _record_alpaca_order_skip(
-                        db, paper_id, "sell" if not direct_short else "buy", symbol,
+                        db, paper_id, "sell" if not is_short_sell else "buy", symbol,
                         None, broker.mode,
                         f"dust_position (available_shares={available_shares})",
                     )
@@ -1716,10 +1798,14 @@ def maybe_execute_alpaca_order(db, paper_trade, event: str, config) -> None:
     order_type = str(getattr(config, "alpaca_order_type", "market") or "market")
     time_in_force = "day"
 
+    order_class: Optional[str] = None
+    stop_loss: Optional[Dict[str, Any]] = None
+    take_profit: Optional[Dict[str, Any]] = None
+
     if ext_hours:
         # Pre/post-market: Alpaca requires explicit extended_hours + limit + qty.
         # For extended hours closes, Alpaca does NOT support close_position endpoint,
-        # so we fall back to computing qty.
+        # so we fall back to computing qty. Bracket/OTO orders are unsupported.
         if event == "open" and entry_price > 0 and notional > 0:
             qty = round(notional / entry_price, 6)
         elif shares > 0:
@@ -1753,6 +1839,49 @@ def maybe_execute_alpaca_order(db, paper_trade, event: str, config) -> None:
             )
             limit_price = max(0.01, limit_price)
 
+        # Regular-hours whole-share protective stop / bracket attachment (F7)
+        if event == "open" and not remapped_to_inverse and entry_price > 0 and notional > 0:
+            from config.logic_loader import LOGIC as _LOGIC_CFG
+            min_sl = max(0.0, float(_LOGIC_CFG.get("min_stop_loss_pct", 2.0)))
+            sl_pct = max(min_sl, float(_LOGIC_CFG.get("stop_loss_pct", 2.0)))
+            tp_pct = max(0.0, float(_LOGIC_CFG.get("take_profit_pct", 3.0)))
+            raw_sl = getattr(config, "stop_loss_pct", None)
+            if isinstance(raw_sl, (int, float, str)):
+                try:
+                    sl_pct = max(min_sl, float(raw_sl))
+                except (TypeError, ValueError):
+                    pass
+            raw_tp = getattr(config, "take_profit_pct", None)
+            if isinstance(raw_tp, (int, float, str)):
+                try:
+                    tp_pct = max(0.0, float(raw_tp))
+                except (TypeError, ValueError):
+                    pass
+
+            whole_qty = int(_math.floor(notional / entry_price))
+            ref_price = limit_price if (order_type == "limit" and limit_price) else entry_price
+            if whole_qty >= 1 and sl_pct > 0 and ref_price > 0:
+                if side == "buy":
+                    stop_px = round(ref_price * (1.0 - sl_pct / 100.0), 2)
+                    tp_px = round(ref_price * (1.0 + tp_pct / 100.0), 2) if tp_pct > 0 else 0.0
+                    sl_valid = stop_px > 0 and (ref_price - stop_px) >= 0.01
+                    tp_valid = tp_pct > 0 and (tp_px - ref_price) >= 0.01
+                else:
+                    stop_px = round(ref_price * (1.0 + sl_pct / 100.0), 2)
+                    tp_px = round(ref_price * (1.0 - tp_pct / 100.0), 2) if tp_pct > 0 else 0.0
+                    sl_valid = (stop_px - ref_price) >= 0.01
+                    tp_valid = tp_pct > 0 and tp_px > 0 and (ref_price - tp_px) >= 0.01
+
+                if sl_valid:
+                    qty = float(whole_qty)
+                    use_notional = None
+                    stop_loss = {"stop_price": f"{stop_px:.2f}"}
+                    if tp_valid:
+                        order_class = "bracket"
+                        take_profit = {"limit_price": f"{tp_px:.2f}"}
+                    else:
+                        order_class = "oto"
+
     client_order_id = f"gr-{paper_id}-{event[:1]}-{int(_time.time())}"
 
     _try_exec_order = True
@@ -1762,17 +1891,23 @@ def maybe_execute_alpaca_order(db, paper_trade, event: str, config) -> None:
     while _try_exec_order:
         _attempt += 1
         try:
-            response = broker.place_order(
-                symbol          = symbol,
-                side            = side,
-                notional        = use_notional,
-                qty             = qty,
-                order_type      = order_type,
-                time_in_force   = time_in_force,
-                limit_price     = limit_price,
-                extended_hours  = ext_hours,
-                client_order_id = client_order_id,
-            )
+            place_kwargs: Dict[str, Any] = {
+                "symbol": symbol,
+                "side": side,
+                "notional": use_notional,
+                "qty": qty,
+                "order_type": order_type,
+                "time_in_force": time_in_force,
+                "limit_price": limit_price,
+                "extended_hours": ext_hours,
+                "client_order_id": client_order_id,
+            }
+            if order_class is not None:
+                place_kwargs["order_class"] = order_class
+                place_kwargs["stop_loss"] = stop_loss
+                if take_profit is not None:
+                    place_kwargs["take_profit"] = take_profit
+            response = broker.place_order(**place_kwargs)
             _record_alpaca_order(
                 db, paper_id, side, symbol, use_notional, qty,
                 response, broker.mode, ext_hours, limit_price, open_raw_context,
@@ -1791,6 +1926,21 @@ def maybe_execute_alpaca_order(db, paper_trade, event: str, config) -> None:
             break
         except Exception as exc:
             _last_error = exc
+            _status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            if order_class is not None and _status_code in (400, 422):
+                print(
+                    f"[alpaca] {order_class} rejected ({_status_code}) for {symbol} — "
+                    f"falling back to regular order"
+                )
+                order_class = None
+                stop_loss = None
+                take_profit = None
+                qty = None
+                use_notional = notional
+                order_type = "market"
+                limit_price = None
+                client_order_id = f"gr-{paper_id}-{event[:1]}-{int(_time.time())}-fb"
+                continue
             # ── Option C #2: Wash trade resolution (3rd retry path) ───────
             if _attempt == 2 and not _wash_trade_resolved:
                 existing_order_id = _detect_wash_trade_error(exc)
@@ -1859,7 +2009,7 @@ def maybe_execute_alpaca_order(db, paper_trade, event: str, config) -> None:
 
 # ── Fill polling ──────────────────────────────────────────────────────────────
 
-def poll_unfilled_orders(db) -> int:
+def poll_unfilled_orders(db, mode: Optional[str] = None) -> int:
     """
     Query Alpaca for the current status of any pending (non-terminal) orders
     and update the alpaca_orders rows. Returns count of rows updated.
@@ -1868,13 +2018,23 @@ def poll_unfilled_orders(db) -> int:
     """
     from database.models import AlpacaOrder
 
-    broker = get_broker_from_keychain(mode="live")
+    if mode is None:
+        from services.app_config import get_or_create_app_config
+        cfg = get_or_create_app_config(db)
+        mode = str(getattr(cfg, "alpaca_execution_mode", "off") or "off").strip().lower()
+    else:
+        mode = str(mode).strip().lower()
+    if mode not in {"paper", "live"}:
+        return 0
+
+    broker = get_broker_from_keychain(mode=mode)
     if broker is None:
         return 0
 
     pending = (
         db.query(AlpacaOrder)
         .filter(
+            AlpacaOrder.trading_mode == mode,
             AlpacaOrder.filled_at.is_(None),
             AlpacaOrder.status.notin_(list(_TERMINAL_STATUSES)),
             AlpacaOrder.error_message.is_(None),
@@ -1935,7 +2095,7 @@ def poll_unfilled_orders(db) -> int:
 
 # ── Startup reconciliation ────────────────────────────────────────────────────
 
-def reconcile_on_startup(db) -> None:
+def reconcile_on_startup(db, mode: Optional[str] = None) -> None:
     """
     Compare open AlpacaOrder rows (no filled_at, non-terminal) against live
     Alpaca positions. Logs any orphans — positions open in our DB but absent
@@ -1943,7 +2103,16 @@ def reconcile_on_startup(db) -> None:
     """
     from database.models import AlpacaOrder
 
-    broker = get_broker_from_keychain(mode="live")
+    if mode is None:
+        from services.app_config import get_or_create_app_config
+        cfg = get_or_create_app_config(db)
+        mode = str(getattr(cfg, "alpaca_execution_mode", "off") or "off").strip().lower()
+    else:
+        mode = str(mode).strip().lower()
+    if mode not in {"paper", "live"}:
+        return
+
+    broker = get_broker_from_keychain(mode=mode)
     if broker is None:
         return
 
@@ -1957,6 +2126,7 @@ def reconcile_on_startup(db) -> None:
     open_buy_orders = (
         db.query(AlpacaOrder)
         .filter(
+            AlpacaOrder.trading_mode == mode,
             AlpacaOrder.filled_at.is_(None),
             AlpacaOrder.status.notin_(list(_TERMINAL_STATUSES)),
             AlpacaOrder.side == "buy",

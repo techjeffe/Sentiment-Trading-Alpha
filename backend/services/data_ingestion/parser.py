@@ -10,7 +10,7 @@ from typing import List, Dict, Any, Optional
 from dataclasses import dataclass
 from bs4 import BeautifulSoup
 import re
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 try:
     import yfinance as yf
@@ -77,10 +77,13 @@ class RSSFeedParser:
         self.timeout = timeout
         self.session = requests.Session()
         self.session.headers.update({
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-            'Accept': 'application/rss+xml, application/xml, text/xml, */*',
+            # Honest, non-browser UA: official sources (BLS, TreasuryDirect, EIA)
+            # block or rate-limit spoofed browser agents. No personal contact
+            # details are sent to third parties.
+            'User-Agent': 'SentimentTradingAlpha-FeedReader/1.0',
+            'Accept': 'application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5',
             'Accept-Language': 'en-US,en;q=0.9',
-            'Accept-Encoding': 'gzip, deflate, br',
+            'Accept-Encoding': 'gzip, deflate',
             'Connection': 'keep-alive',
         })
         self.feeds = dict(feeds or self.GEOPOLITICAL_FEEDS)
@@ -161,7 +164,11 @@ class RSSFeedParser:
         title = getattr(entry, 'title', '') or ''
         
         # Extract link
-        link = getattr(entry, 'link', '') or ''
+        link = (getattr(entry, 'link', '') or '').strip()
+        if link and not urlparse(link).netloc:
+            # Relative links (e.g. EIA "/todayinenergy/detail.php?id=1") resolve
+            # against the feed URL so they are fetchable and de-duplicable.
+            link = urljoin(feed_url, link)
         
         # Extract source (from feed URL)
         source = self._get_source_name(feed_url)
@@ -170,15 +177,28 @@ class RSSFeedParser:
         author = getattr(entry, 'author', None) or getattr(entry, 'get_author', None)
         
         # Extract published date
-        published_date = self._parse_date(getattr(entry, 'published_parsed', None))
+        published_date = self._parse_date(
+            getattr(entry, 'published_parsed', None) or getattr(entry, 'updated_parsed', None)
+        )
         
         # Extract summary/description
         summary = getattr(entry, 'summary', '') or ''
         if not summary:
             summary = getattr(entry, 'description', '') or ''
-        
+
+        # Atom feeds (e.g. BLS) carry the body in <content>, not <summary>.
+        atom_content = ''
+        entry_content = getattr(entry, 'content', None)
+        if entry_content:
+            try:
+                atom_content = str(entry_content[0].get('value', '') or '')
+            except (AttributeError, IndexError, TypeError):
+                atom_content = ''
+
         # Try to get full content from HTML
-        content = self._extract_content_from_html(summary)
+        content = self._extract_content_from_html(atom_content or summary)
+        if not summary and atom_content:
+            summary = content
         
         # Extract keywords
         keywords = self._extract_keywords(title + " " + summary)
