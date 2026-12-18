@@ -59,6 +59,7 @@ from services.backtesting.optimization import RollingWindowOptimizer
 from services.app_config import (
     build_enabled_rss_feed_labels,
     build_enabled_rss_feed_map,
+    merge_feed_maps,
     get_or_create_app_config,
     mark_analysis_started,
     mark_analysis_completed,
@@ -75,6 +76,7 @@ from services.pnl_tracker import PnLTracker, persist_recommendation_trades
 from services.remote_snapshot import trigger_remote_snapshot_delivery
 from services.runtime_health import record_analysis_result, record_data_pull
 from services.trading_instruments import build_execution_recommendation
+from config.news_sources import get_enabled_sources, build_rss_feed_map as build_news_source_map
 from services.web_research import fetch_recent_symbol_web_context
 from services.analysis.cache_service import get_price_cache_service
 from services.analysis.sentiment_service import SentimentService
@@ -1115,8 +1117,13 @@ async def _pre_ingest_stream(
     """Pull RSS feeds and market context, emitting verbose SSE diagnostics to the live feed."""
     # 1. Build feed map (excluding Yahoo Finance RSS feeds)
     yahoo_symbols = [str(sym).strip().upper() for sym in (request.symbols or []) if str(sym).strip()]
-    merged_feeds = build_enabled_rss_feed_map(config)
-    merged_labels = build_enabled_rss_feed_labels(config)
+    _enabled_sources = get_enabled_sources()
+    merged_feeds, merged_labels = merge_feed_maps(
+        admin_feeds=build_enabled_rss_feed_map(config),
+        admin_labels=build_enabled_rss_feed_labels(config),
+        news_source_feeds=build_news_source_map(_enabled_sources),
+        news_source_labels={source.name: source.name for source in _enabled_sources},
+    )
     feed_count = len(merged_feeds) + len(yahoo_symbols)
     configured_count = len(merged_feeds)
     yahoo_count = len(yahoo_symbols)

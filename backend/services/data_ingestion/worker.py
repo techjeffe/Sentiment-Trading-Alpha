@@ -25,9 +25,15 @@ from sqlalchemy.orm import Session
 
 from database.engine import SessionLocal
 from database.models import ScrapedArticle
-from services.app_config import build_enabled_rss_feed_labels, build_enabled_rss_feed_map, get_or_create_app_config
+from services.app_config import (
+    build_enabled_rss_feed_labels,
+    build_enabled_rss_feed_map,
+    get_or_create_app_config,
+    merge_feed_maps,
+)
 from services.data_ingestion.parser import NewsArticle, RSSFeedParser
 from services.sentiment.prompts import expand_proxy_terms_for_matching, normalize_text_for_matching
+from config.logic_loader import LOGIC as _LOGIC
 from services.data_ingestion.freshness_filter import FreshnessFilter, filter_fresh_articles
 # Google News resolver disabled - Google News removed as source
 # from services.data_ingestion.google_news_resolver import resolve_google_news_url, resolve_google_news_urls
@@ -74,6 +80,24 @@ FAST_LANE_TERMS = [
     "surprise decision",
     "intervention",
 ]
+
+
+# Primary-source publishers whose releases are authoritative enough to skip the
+# multi-run confirmation wait (still price+volume confirmed in paper_trading).
+TIER1_SOURCE_DOMAINS = (
+    "federalreserve.gov",
+    "sec.gov",
+    "eia.gov",
+    "bls.gov",
+    "treasury.gov",
+    "treasurydirect.gov",
+    "bea.gov",
+)
+
+
+def is_tier1_source(url: Optional[str]) -> bool:
+    host = (urlparse(str(url or "")).hostname or "").lower()
+    return any(host == d or host.endswith("." + d) for d in TIER1_SOURCE_DOMAINS)
 
 
 def _utc_now() -> datetime:
@@ -353,16 +377,17 @@ async def run_ingestion_cycle(db: Optional[Session] = None) -> Dict[str, Any]:
         enabled_sources = get_enabled_sources()
         news_source_feeds = build_news_source_map(enabled_sources)
         
-        # Fall back to legacy config if no new sources configured
-        if not news_source_feeds:
-            yahoo_symbols = [sym for sym in tracked_symbols if sym]
-            merged_feeds = build_enabled_rss_feed_map(config)
-            merged_labels = build_enabled_rss_feed_labels(config)
-        else:
-            yahoo_symbols = [sym for sym in tracked_symbols if sym]
-            merged_feeds = news_source_feeds
-            merged_labels = {source.name: source.name for source in enabled_sources}
-        
+        # Merge Admin-configured feeds with the built-in NEWS_SOURCES. The two
+        # used to be mutually exclusive (custom feeds were silently ignored
+        # whenever any default source was enabled).
+        yahoo_symbols = [sym for sym in tracked_symbols if sym]
+        merged_feeds, merged_labels = merge_feed_maps(
+            admin_feeds=build_enabled_rss_feed_map(config),
+            admin_labels=build_enabled_rss_feed_labels(config),
+            news_source_feeds=news_source_feeds,
+            news_source_labels={source.name: source.name for source in enabled_sources},
+        )
+
         parser = RSSFeedParser(
             feeds=merged_feeds,
             feed_labels=merged_labels,
@@ -371,6 +396,23 @@ async def run_ingestion_cycle(db: Optional[Session] = None) -> Dict[str, Any]:
         # Parse RSS feeds
         articles = await asyncio.to_thread(parser.parse_feeds)
         
+        # Alpaca News (ticker-tagged, low latency). No-op without credentials.
+        alpaca_articles: List[Any] = []
+        if tracked_symbols:
+            try:
+                from services.data_ingestion.alpaca_news import AlpacaNewsClient
+
+                alpaca_articles = await asyncio.to_thread(
+                    AlpacaNewsClient().fetch_news,
+                    tracked_symbols,
+                    _utc_now() - timedelta(hours=2),
+                    None,
+                    50,
+                )
+                articles.extend(alpaca_articles)
+            except Exception as exc:
+                logger.warning("Alpaca news ingestion skipped: %s", exc)
+
         # Fetch Yahoo Finance news
         if yahoo_symbols:
             yahoo_articles = await asyncio.to_thread(parser.fetch_yahoo_finance_news, yahoo_symbols)
@@ -399,7 +441,7 @@ async def run_ingestion_cycle(db: Optional[Session] = None) -> Dict[str, Any]:
         # Articles from Yahoo Finance are relevant by definition —
         # bypass Stage 0 for them so "Alphabet Reports Earnings" doesn't get dropped
         # because it doesn't contain the ticker "goog".
-        yahoo_source_labels: set = {"Yahoo Finance"}
+        yahoo_source_labels: set = {"Yahoo Finance", "Alpaca News"}
         
         kept_articles = [
             article for article in articles
@@ -436,6 +478,8 @@ async def run_ingestion_cycle(db: Optional[Session] = None) -> Dict[str, Any]:
         duplicate_count = 0
         fast_lane_article_ids: List[int] = []
         fast_lane_symbols: List[str] = []
+        tier1_fast_ids: List[int] = []
+        tier1_fast_symbols: List[str] = []
         
         for article in new_articles:
             fallback_text = " ".join(
@@ -457,14 +501,25 @@ async def run_ingestion_cycle(db: Optional[Session] = None) -> Dict[str, Any]:
             
             if fast_lane_hit:
                 fast_lane_article_ids.append(int(row.id))
-                fast_lane_symbols.extend(_resolve_fast_lane_symbols(summary_blob, tracked_symbols))
+                resolved = _resolve_fast_lane_symbols(summary_blob, tracked_symbols)
+                fast_lane_symbols.extend(resolved)
+                if is_tier1_source(article.link):
+                    tier1_fast_ids.append(int(row.id))
+                    tier1_fast_symbols.extend(resolved)
 
-        # Fast-lane analysis is disabled from the scheduler to prevent
-        # it from marking articles as processed before the stream endpoint runs.
-        # Analysis should only be triggered by the user clicking "Analyze".
+        # Fast lane: only confirmed Tier-1 primary-source releases (Fed, SEC,
+        # EIA, BLS, Treasury) trigger an immediate analysis. Media chatter that
+        # merely matches fast-lane keywords still waits for the normal cadence
+        # and multi-run confirmation. paper_trading additionally requires 5m
+        # volume confirmation and a non-extended move before a 1-run entry.
         if fast_lane_article_ids:
-            deduped_symbols = sorted({symbol.upper() for symbol in fast_lane_symbols if symbol})
-            print(f"Fast-lane articles detected ({len(fast_lane_article_ids)}), but analysis deferred to manual trigger")
+            deduped_symbols = sorted({symbol.upper() for symbol in tier1_fast_symbols if symbol})
+            fast_cfg = (_LOGIC.get("fast_lane") or {}) if "_LOGIC" in globals() else {}
+            if tier1_fast_ids and fast_cfg.get("enabled", True):
+                print(f"Fast-lane Tier-1 release(s) detected ({len(tier1_fast_ids)}) — triggering immediate analysis")
+                await trigger_fast_lane(sorted(set(tier1_fast_ids)), deduped_symbols)
+            else:
+                print(f"Fast-lane articles detected ({len(fast_lane_article_ids)}), analysis deferred to scheduled run")
 
         return {
             "total_feed_articles": len(articles),

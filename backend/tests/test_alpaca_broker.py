@@ -270,6 +270,7 @@ def test_extended_hours_orders_use_limit_and_qty(db_session, monkeypatch, event,
 
 
 def test_regular_hours_respects_configured_order_type(db_session, monkeypatch):
+    """Fractional (< 1 whole share) regular-hours orders fall back to notional market order."""
     config = _seed_config(db_session, allow_extended_hours_trading=True, alpaca_order_type="market")
     paper_trade = PaperTrade(
         underlying="QQQ",
@@ -277,8 +278,8 @@ def test_regular_hours_respects_configured_order_type(db_session, monkeypatch):
         signal_type="LONG",
         leverage="1x",
         market_session="open",
-        amount=500.0,
-        shares=1.5,
+        amount=100.0,
+        shares=0.3,
         entry_price=333.33,
         entered_at=datetime.now(timezone.utc),
         analysis_request_id="req-2",
@@ -298,9 +299,53 @@ def test_regular_hours_respects_configured_order_type(db_session, monkeypatch):
     order = broker.orders[0]
     assert order["extended_hours"] is False
     assert order["order_type"] == "market"
-    assert order["notional"] == 500.0
+    assert order["notional"] == 100.0
     assert order["qty"] is None
     assert order["limit_price"] is None
+    assert "order_class" not in order
+
+
+def test_regular_hours_whole_share_submits_bracket_order(db_session, monkeypatch):
+    """Whole-share regular-hours opens attach server-side bracket stop-loss and take-profit."""
+    config = _seed_config(
+        db_session,
+        allow_extended_hours_trading=True,
+        alpaca_order_type="market",
+        stop_loss_pct=2.0,
+        take_profit_pct=3.0,
+    )
+    paper_trade = PaperTrade(
+        underlying="QQQ",
+        execution_ticker="QQQ",
+        signal_type="LONG",
+        leverage="1x",
+        market_session="open",
+        amount=500.0,
+        shares=1.5,
+        entry_price=333.33,
+        entered_at=datetime.now(timezone.utc),
+        analysis_request_id="req-2-bracket",
+    )
+    db_session.add(paper_trade)
+    db_session.commit()
+
+    broker = DummyBroker(mode="live")
+    monkeypatch.setattr("services.alpaca_broker.get_broker_from_keychain", lambda mode=None: broker)
+    monkeypatch.setattr("services.alpaca_broker._is_extended_hours_now", lambda cfg=None: False)
+    monkeypatch.setattr("services.alpaca_broker._is_regular_market_hours_now", lambda: True)
+    monkeypatch.setattr("services.alpaca_broker._check_circuit_breakers", lambda db, cfg, pending_notional=0.0: None)
+
+    maybe_execute_alpaca_order(db_session, paper_trade, "open", config)
+
+    assert len(broker.orders) == 1
+    order = broker.orders[0]
+    assert order["extended_hours"] is False
+    assert order["order_type"] == "market"
+    assert order["notional"] is None
+    assert order["qty"] == 1.0
+    assert order["order_class"] == "bracket"
+    assert order["stop_loss"] == {"stop_price": "326.66"}
+    assert order["take_profit"] == {"limit_price": "343.33"}
 
 
 def test_open_skips_when_existing_live_position_already_at_cap(db_session, monkeypatch):

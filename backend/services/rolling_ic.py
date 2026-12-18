@@ -20,11 +20,13 @@ decision log or empty history yields None so the caller can fall back.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import text, bindparam
 from sqlalchemy.orm import Session
 
+from config.logic_loader import LOGIC as _L
 from services.regime import effective_rule
 
 _DEFAULT_HORIZON = "1d"
@@ -187,22 +189,251 @@ def ic_quality(
     return "strong" if current >= bar else "weak"
 
 
+# ── Signed directional IC (issue #41 R5) ─────────────────────────────────────
+#
+# The legacy trailing_ic() correlates |confidence| with the realized return of
+# *executed* trades, which cannot distinguish a predictive signal from a losing
+# one (confidence is unsigned; HOLDs are excluded). The functions below
+# correlate the SIGNED blended_directional_score with the underlying's forward
+# return across every logged evaluation, HOLDs included.
+
+_HORIZON_HOURS = {"1h": 1, "4h": 4, "1d": 24, "3d": 72}
+_quarantined_symbols: Dict[str, bool] = {}
+
+
+def _to_utc(value: Any) -> Optional[datetime]:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _daily_forward_return(bars: List[Any], started: datetime, days: int) -> Optional[float]:
+    """% change from the close on/before the run date to the first close >= days later."""
+    run_date = started.strftime("%Y-%m-%d")
+    target_date = (started + timedelta(days=days)).strftime("%Y-%m-%d")
+    entry = None
+    for b in bars:
+        if b.date <= run_date and b.close:
+            entry = float(b.close)
+    if not entry:
+        return None
+    for b in bars:
+        if b.date >= target_date and b.date > run_date and b.close:
+            return (float(b.close) / entry - 1.0) * 100.0
+    return None
+
+
+def _intraday_forward_return(symbol: str, started: datetime, hours: int) -> Optional[float]:
+    try:
+        import yfinance as yf
+
+        df = yf.Ticker(symbol).history(
+            start=(started - timedelta(days=2)).date(),
+            end=(started + timedelta(days=3)).date(),
+            interval="1h",
+        )
+        if df is None or df.empty:
+            return None
+        idx = df.index
+        if getattr(idx, "tz", None) is None:
+            idx = idx.tz_localize(timezone.utc)
+        closes = df["Close"].astype(float)
+        before = closes[idx <= started]
+        after = closes[idx >= started + timedelta(hours=hours)]
+        if before.empty or after.empty or float(before.iloc[-1]) <= 0:
+            return None
+        return (float(after.iloc[0]) / float(before.iloc[-1]) - 1.0) * 100.0
+    except Exception:
+        return None
+
+
+def _signed_pairs(
+    dl_db: Session,
+    main_db: Session,
+    symbol: str,
+    horizon: str,
+    event_type: Optional[str],
+    limit: int,
+) -> List[Dict[str, Any]]:
+    sym = str(symbol or "").upper().strip()
+    if not sym or dl_db is None or main_db is None:
+        return []
+    sql = """
+        SELECT dls.blended_directional_score AS score, dlr.started_at AS started_at
+        FROM decision_log_symbol dls
+        JOIN decision_log_run dlr ON dlr.run_id = dls.run_id
+        WHERE dls.symbol = :sym
+          AND dls.blended_directional_score IS NOT NULL
+    """
+    params: Dict[str, Any] = {"sym": sym, "lim": limit}
+    if event_type:
+        sql += " AND dls.event_type = :ev"
+        params["ev"] = event_type
+    sql += " ORDER BY dlr.started_at DESC LIMIT :lim"
+    rows = list(reversed(dl_db.execute(text(sql), params).fetchall()))  # chronological
+    if not rows:
+        return []
+
+    hours = _HORIZON_HOURS.get(horizon, 24)
+    bars: List[Any] = []
+    if hours >= 24:
+        from database.models import PriceHistory
+
+        bars = (
+            main_db.query(PriceHistory)
+            .filter(PriceHistory.symbol == sym)
+            .order_by(PriceHistory.date.asc())
+            .all()
+        )
+    pairs: List[Dict[str, Any]] = []
+    for r in rows:
+        started = _to_utc(r.started_at)
+        if started is None:
+            continue
+        ret = (
+            _daily_forward_return(bars, started, max(1, hours // 24))
+            if hours >= 24
+            else _intraday_forward_return(sym, started, hours)
+        )
+        if ret is None:
+            continue
+        pairs.append({"score": float(r.score), "return": float(ret)})
+    return pairs
+
+
+def _profit_factor(pairs: List[Dict[str, Any]], min_abs: float) -> Optional[float]:
+    """Gross wins / gross losses of the direction implied by each signal (HOLD band excluded)."""
+    wins = losses = 0.0
+    for p in pairs:
+        if abs(p["score"]) < min_abs:
+            continue
+        pnl = p["return"] if p["score"] > 0 else -p["return"]
+        if pnl > 0:
+            wins += pnl
+        else:
+            losses += -pnl
+    if wins == 0.0 and losses == 0.0:
+        return None
+    if losses == 0.0:
+        return float("inf")
+    return wins / losses
+
+
+def compute_rolling_ic(
+    dl_db: Session,
+    main_db: Session,
+    symbol: str,
+    horizon: str = _DEFAULT_HORIZON,
+    event_type: Optional[str] = None,
+    window: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Signed directional IC: Spearman(blended_directional_score, forward return).
+
+    Uses every logged evaluation for the symbol (HOLDs and untraded runs
+    included), optionally segmented by ``event_type``. Never raises.
+    """
+    out: Dict[str, Any] = {
+        "symbol": str(symbol or "").upper(),
+        "horizon": horizon,
+        "event_type": event_type,
+        "ic_score": None,
+        "sample_count": 0,
+        "profit_factor": None,
+    }
+    try:
+        qcfg = _L.get("quarantine") or {}
+        win = int(window or qcfg.get("window", 60))
+        pairs = _signed_pairs(dl_db, main_db, symbol, horizon, event_type, _MAX_PAIRS)[-win:]
+        out["sample_count"] = len(pairs)
+        if pairs:
+            out["ic_score"] = _spearman([p["score"] for p in pairs], [p["return"] for p in pairs])
+            out["profit_factor"] = _profit_factor(pairs, float(qcfg.get("min_signal_abs", 0.10)))
+    except Exception as exc:
+        print(f"[rolling_ic] compute_rolling_ic failed for {symbol}: {exc}")
+    return out
+
+
+def evaluate_quarantine(symbol: str, stats: Dict[str, Any]) -> Dict[str, Any]:
+    """Apply the negative-edge rule (with recovery hysteresis) to compute_rolling_ic() stats."""
+    cfg = _L.get("quarantine") or {}
+    sym = str(symbol or "").upper()
+    result = {"quarantined": False, "quarantine_reason": ""}
+    if not cfg.get("enabled", True):
+        return result
+    n = int(stats.get("sample_count") or 0)
+    ic = stats.get("ic_score")
+    pf = stats.get("profit_factor")
+    if n < int(cfg.get("min_samples", 20)):
+        _quarantined_symbols.pop(sym, None)
+        return result
+
+    min_ic = float(cfg.get("min_ic", 0.0))
+    recover_ic = float(cfg.get("recover_ic", 0.03))
+    min_pf = float(cfg.get("min_profit_factor", 0.85))
+    reason = ""
+    if ic is not None and ic <= min_ic:
+        reason = f"negative_ic (IC={ic:+.3f} <= {min_ic:+.2f}, n={n})"
+    elif pf is not None and pf < min_pf:
+        reason = f"low_profit_factor (PF={pf:.2f} < {min_pf:.2f}, n={n})"
+    elif _quarantined_symbols.get(sym) and (ic is None or ic <= recover_ic):
+        reason = f"awaiting_recovery (IC={ic if ic is None else round(ic, 3)} <= +{recover_ic:.2f})"
+
+    if reason:
+        _quarantined_symbols[sym] = True
+        result.update(quarantined=True, quarantine_reason=reason)
+    else:
+        _quarantined_symbols.pop(sym, None)
+    return result
+
+
 def fetch_sizing_ic(
     dl_db: Session,
     main_db: Session,
     symbol: str,
 ) -> Dict[str, Any]:
     """
-    One-call package for persistence_service: {ic_score, ic_strong}.
+    One-call package for persistence_service.
+
+    Returns ic_score / ic_strong (sizing, de-risk exemption) plus the
+    negative-edge quarantine verdict: quarantined, quarantine_reason,
+    sample_count, profit_factor. ``ic_score`` is the signed directional IC when
+    enough resolved observations exist, else the legacy confidence IC.
 
     Never raises; every key defaults to a neutral value so sizing and the
     de-risk exemption degrade gracefully when the decision log is empty.
     """
+    neutral: Dict[str, Any] = {
+        "ic_score": None,
+        "ic_strong": False,
+        "quarantined": False,
+        "quarantine_reason": "",
+        "sample_count": 0,
+        "profit_factor": None,
+    }
     window = int(effective_rule("ic_scaling", "window_trades", 30))
     horizon = str(effective_rule("ic_scaling", "horizon", _DEFAULT_HORIZON))
     try:
-        ic = trailing_ic(dl_db, main_db, symbol, horizon=horizon, window=window)
+        legacy_ic = trailing_ic(dl_db, main_db, symbol, horizon=horizon, window=window)
         quality = ic_quality(dl_db, main_db, symbol, window=window, horizon=horizon)
     except Exception:
-        return {"ic_score": None, "ic_strong": False}
-    return {"ic_score": ic, "ic_strong": quality == "strong"}
+        return neutral
+
+    pkg = dict(neutral, ic_score=legacy_ic, ic_strong=quality == "strong")
+    try:
+        qhorizon = str((_L.get("quarantine") or {}).get("horizon", _DEFAULT_HORIZON))
+        stats = compute_rolling_ic(dl_db, main_db, symbol, horizon=qhorizon)
+        pkg["sample_count"] = stats["sample_count"]
+        pkg["profit_factor"] = stats["profit_factor"]
+        if stats["ic_score"] is not None:
+            pkg["ic_score"] = stats["ic_score"]
+        pkg.update(evaluate_quarantine(symbol, stats))
+    except Exception as exc:
+        print(f"[rolling_ic] quarantine evaluation failed for {symbol}: {exc}")
+    return pkg

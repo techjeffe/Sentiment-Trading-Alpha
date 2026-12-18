@@ -57,6 +57,31 @@
     "runs_required": 3,
     "max_gap_minutes": 45
   },
+  "quarantine": {
+    "_comment": "Negative-edge quarantine. A symbol with >= min_samples resolved observations whose trailing signed directional IC (blended_directional_score vs underlying forward return) is <= min_ic, or whose realized profit factor is < min_profit_factor, gets a 0x size multiplier (no new paper/live entries; the decision log keeps shadow-tracking it). It is released only when IC recovers above recover_ic.",
+    "enabled": true,
+    "min_samples": 20,
+    "window": 60,
+    "horizon": "1d",
+    "min_ic": 0.0,
+    "recover_ic": 0.03,
+    "min_profit_factor": 0.85,
+    "min_signal_abs": 0.10
+  },
+  "price_extension_gate": {
+    "_comment": "Already-priced-in guard for NEW entries. Compares price now to the price when the news first broke (earliest_unpublished_article_ts, else 60m earlier) in units of 5m ATR, plus 5m RSI. Past atr_mult (or RSI beyond the long/short bound) the initial size is cut by size_mult; past skip_atr_mult the entry is skipped (skip_priced_in). Fails open when intraday data is unavailable.",
+    "enabled": true,
+    "atr_mult": 1.2,
+    "skip_atr_mult": 2.5,
+    "rsi_long_max": 78,
+    "rsi_short_min": 22,
+    "size_mult": 0.5
+  },
+  "fast_lane": {
+    "_comment": "A fast-lane run (confirmed Tier-1 release: Fed/SEC/EIA/BLS/Treasury) may enter after ONE run instead of entry_confirmation.runs_required when the 5m bar shows volume confirmation (vol_ratio_5m > min_vol_ratio) and the move is not already extended.",
+    "enabled": true,
+    "min_vol_ratio": 1.3
+  },
   "reentry_no_flip_minutes": 60,
   "same_day_no_rebuy_minutes": 60,
   "opening_range": {

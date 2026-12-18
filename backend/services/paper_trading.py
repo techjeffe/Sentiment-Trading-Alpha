@@ -87,11 +87,16 @@ def _directional_pnl(signal_type: str, entry_price: float, current_price: float,
     return amount * (_directional_return_pct(signal_type, entry_price, current_price) / 100.0)
 
 
-def _calculate_adaptive_stop_loss(pos, quotes_by_symbol: Dict[str, Dict[str, Any]], logic_config: dict) -> float:
+def _calculate_adaptive_stop_loss(
+    pos,
+    quotes_by_symbol: Dict[str, Dict[str, Any]],
+    logic_config: dict,
+    app_config: Any = None,
+) -> float:
     """Calculate ATR-based adaptive stop loss instead of fixed percentage."""
     adaptive_cfg = logic_config.get("adaptive_stops", {})
     if not adaptive_cfg.get("enabled", False):
-        return _stop_loss_pct_for_config(None)
+        return _stop_loss_pct_for_config(app_config)
     
     execution_ticker = str(getattr(pos, "execution_ticker", "") or "").upper()
     underlying = str(getattr(pos, "underlying", "") or "").upper()
@@ -103,7 +108,7 @@ def _calculate_adaptive_stop_loss(pos, quotes_by_symbol: Dict[str, Dict[str, Any
     
     if atr_pct <= 0:
         # Fall back to fixed stop if ATR not available
-        return _stop_loss_pct_for_config(None)
+        return _stop_loss_pct_for_config(app_config)
     
     atr_multiplier = float(adaptive_cfg.get("atr_multiplier", 1.5))
     # Floor the adaptive stop at the configured minimum (2%) so a
@@ -712,6 +717,56 @@ def _update_confirmation_streak(underlying: str, signal_type: str, now: datetime
     return streak
 
 
+def _price_extension_assessment(rec: dict, signal_type: str, underlying: str) -> Optional[dict]:
+    """Intraday "already priced in" assessment for a NEW entry.
+
+    Returns None when the gate is disabled, the caller did not supply news
+    timing (``earliest_unpublished_article_ts`` key absent), or intraday data is
+    unavailable (fail open). Otherwise returns a dict with ``extension_atr``
+    (directional move since the news broke, in 5m-ATR units), ``rsi_5m``,
+    ``vol_ratio_5m``, ``extended`` and ``skip``.
+    """
+    cfg = _L.get("price_extension_gate") or {}
+    if not cfg.get("enabled", True) or "earliest_unpublished_article_ts" not in rec:
+        return None
+    sig = str(signal_type or "").upper()
+    if sig not in ("LONG", "SHORT"):
+        return None
+    pre_ts = None
+    raw_ts = rec.get("earliest_unpublished_article_ts")
+    if raw_ts:
+        try:
+            pre_ts = _safe_utc(datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00")))
+        except (TypeError, ValueError):
+            pre_ts = None
+    try:
+        from services.data_ingestion.yfinance_client import PriceClient
+
+        m = PriceClient().compute_intraday_metrics(underlying, pre_news_ts=pre_ts)
+    except Exception as exc:
+        print(f"[paper] {underlying}: price-extension check unavailable ({exc}) — failing open")
+        return None
+    if not m.get("data_available") or float(m.get("intraday_atr") or 0.0) <= 0.0:
+        return None
+
+    atr = float(m["intraday_atr"])
+    move = float(m["current_price"]) - float(m["pre_news_price"])
+    directional_move = move if sig == "LONG" else -move
+    ext_atr = directional_move / atr
+    rsi = float(m["rsi_5m"])
+    rsi_extreme = rsi > float(cfg.get("rsi_long_max", 78)) if sig == "LONG" else rsi < float(cfg.get("rsi_short_min", 22))
+    atr_extended = ext_atr > float(cfg.get("atr_mult", 1.2))
+    skip = ext_atr > float(cfg.get("skip_atr_mult", 2.5))
+    return {
+        "extension_atr": round(ext_atr, 3),
+        "rsi_5m": round(rsi, 2),
+        "vol_ratio_5m": round(float(m.get("vol_ratio_5m") or 0.0), 3),
+        "extended": bool(atr_extended or rsi_extreme),
+        "skip": bool(skip),
+        "size_mult": float(cfg.get("size_mult", 0.5)),
+    }
+
+
 def _confirmation_ready(underlying: str, signal_type: str, now: datetime) -> bool:
     """True if the confirmation streak for this direction met the required count."""
     cfg = _L.get("entry_confirmation") or {}
@@ -898,24 +953,29 @@ def _leverage_int(label: str) -> int:
 def _compute_vol_normalized_amount(
     base_amount: float,
     conviction_level: str,
-    atr_pct: float,
+    atr_pct: Optional[float],
     ic_score: Optional[float] = None,
+    leverage: Any = 1,
+    execution_atr_pct: Optional[float] = None,
 ) -> float:
     """
     Compute position size using volatility targeting.
 
     Formula: size = (target_daily_vol_pct/100 * base) / (atr_14d_pct/100)
-    Scaled by conviction level, then clamped to [min_mult, max_mult] × base.
+    Scaled inversely by execution instrument leverage (so a 3x ETF receives
+    1/3 the notional of a 1x ETF for the same target daily dollar volatility)
+    unless execution_atr_pct is provided directly (already reflects execution
+    instrument volatility).
+    Scaled by conviction level, then clamped to [min_mult, max_mult] × (base / leverage).
     When ic_score is provided (trailing rolling IC for the symbol), a further
-    multiplier clamp(1 + ic*sensitivity, min_ic_mult, max_ic_mult) is applied:
-    positive IC means the symbol's historical confidence→return edge is real, so
-    we allocate more; negative IC pulls size down (vol_sizing.ic_scaling).
+    multiplier clamp(1 + ic*sensitivity, min_ic_mult, max_ic_mult) is applied.
 
-    When ATR is unavailable (0), falls back to conviction-scaled base amount.
+    When ATR is unavailable (0), falls back to conviction-scaled base amount / leverage.
     """
+    lev_int = _leverage_int(str(leverage))
     cfg = _L.get("vol_sizing", {})
     if not cfg.get("enabled", True):
-        return base_amount
+        return round(base_amount / lev_int, 2)
 
     target_vol = float(cfg.get("target_daily_vol_pct", 1.0)) / 100.0
     scalars = cfg.get("conviction_scalars", {"HIGH": 1.5, "MEDIUM": 1.0, "LOW": 0.5})
@@ -923,10 +983,15 @@ def _compute_vol_normalized_amount(
     min_mult = float(cfg.get("min_size_multiple", 0.25))
     max_mult = float(cfg.get("max_size_multiple", 5.0))
 
-    if atr_pct > 0:
-        vol_size = (target_vol * base_amount) / (atr_pct / 100.0)
+    exec_atr = float(execution_atr_pct or 0.0)
+    base_atr = float(atr_pct or 0.0)
+    if exec_atr > 0:
+        # Size directly off execution instrument ATR% — do NOT double-divide by leverage
+        vol_size = (target_vol * base_amount) / (exec_atr / 100.0)
+    elif base_atr > 0:
+        vol_size = ((target_vol * base_amount) / (base_atr / 100.0)) / lev_int
     else:
-        vol_size = base_amount
+        vol_size = base_amount / lev_int
 
     scaled = vol_size * conviction_scalar
 
@@ -941,7 +1006,9 @@ def _compute_vol_normalized_amount(
             except (TypeError, ValueError):
                 pass
 
-    return round(max(base_amount * min_mult, min(base_amount * max_mult, scaled)), 2)
+    lo_bound = (base_amount / lev_int) * min_mult
+    hi_bound = (base_amount / lev_int) * max_mult
+    return round(max(lo_bound, min(hi_bound, scaled)), 2)
 
 
 def _counter_trend_cooldown_blocks(
@@ -1221,6 +1288,7 @@ def process_signals(
     quotes_by_symbol: Dict[str, Dict[str, Any]],
     request_id: str,
     trade_amount: Optional[float] = None,
+    has_fresh_news_by_symbol: Optional[Dict[str, bool]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Process all per-symbol recommendations from one analysis run.
@@ -1520,38 +1588,36 @@ def process_signals(
         existing_pos_price = _resolve_position_market_price(open_pos, quotes_by_symbol)
 
         if open_pos and open_pos.trailing_stop_price is not None and existing_pos_price > 0:
-            # Guard #5: during trailing warmup, ignore the trailing stop entirely
-            # (don't let a pre-warmup legacy stop fire on noise either).
+            # Guard #5: during trailing warmup, ignore ONLY the trailing stop
+            # trigger — do NOT `continue` out of the symbol loop so fixed/adaptive
+            # stop-loss and overnight de-risk still protect the position.
             if _trailing_warmup_blocks(open_pos, now):
-                action_summary["action"] = "held"
-                action_summary["reason"] = "trailing_warmup"
-                action_summary["trailing_stop_price"] = open_pos.trailing_stop_price
+                _churn_blocked["trailing_warmup"] = _churn_blocked.get("trailing_warmup", 0) + 1
                 print(
                     f"[paper] {underlying}: trailing stop ignored during warmup "
                     f"({_L.get('trailing_stop', {}).get('warmup_minutes', 30)}min)"
                 )
-                actions.append(action_summary)
-                continue
-            stop_px = float(open_pos.trailing_stop_price or 0)
-            if stop_px > 0:
-                _trailing_stop_hit = (
-                    (open_pos.signal_type == "LONG" and existing_pos_price <= stop_px) or
-                    (open_pos.signal_type == "SHORT" and existing_pos_price >= stop_px)
-                )
-            if _trailing_stop_hit:
-                _close_position(open_pos, existing_pos_price, now, db, reason="trailing_stop_hit")
-                action_summary["closed_pnl"] = open_pos.realized_pnl
-                action_summary["exit_price"] = existing_pos_price
-                _alpaca_pending.append((open_pos, "close"))
-                open_pos = None
-                # If new signal is HOLD or same direction, stay flat this run
-                if signal_type == "HOLD" or signal_type == _prev_signal_type:
-                    action_summary["action"] = "closed"
-                    action_summary["reason"] = "trailing_stop_hit"
-                    actions.append(action_summary)
-                    continue
-                # Direction flip after stop: fall through to open new position below
-                action_summary["reason"] = "trailing_stop_hit_then_flip"
+            else:
+                stop_px = float(open_pos.trailing_stop_price or 0)
+                if stop_px > 0:
+                    _trailing_stop_hit = (
+                        (open_pos.signal_type == "LONG" and existing_pos_price <= stop_px) or
+                        (open_pos.signal_type == "SHORT" and existing_pos_price >= stop_px)
+                    )
+                if _trailing_stop_hit:
+                    _close_position(open_pos, existing_pos_price, now, db, reason="trailing_stop_hit")
+                    action_summary["closed_pnl"] = open_pos.realized_pnl
+                    action_summary["exit_price"] = existing_pos_price
+                    _alpaca_pending.append((open_pos, "close"))
+                    open_pos = None
+                    # If new signal is HOLD or same direction, stay flat this run
+                    if signal_type == "HOLD" or signal_type == _prev_signal_type:
+                        action_summary["action"] = "closed"
+                        action_summary["reason"] = "trailing_stop_hit"
+                        actions.append(action_summary)
+                        continue
+                    # Direction flip after stop: fall through to open new position below
+                    action_summary["reason"] = "trailing_stop_hit_then_flip"
 
         # ── Tiered profit scaling check ─────────────────────────────────
         if open_pos and open_pos.amount and float(open_pos.amount) > 0:
@@ -1701,6 +1767,71 @@ def process_signals(
             actions.append(action_summary)
             continue
 
+        # ── Stop-loss / Take-profit check on existing position ──
+        # Evaluated BEFORE position_unchanged so repeated same-direction
+        # signals never bypass stop-loss / take-profit exits or accumulate
+        # into a breached position.
+        if open_pos is not None and existing_pos_price > 0:
+            _adaptive_cfg = _L.get("adaptive_stops", {})
+            if _adaptive_cfg.get("enabled", False):
+                _stop_loss = _calculate_adaptive_stop_loss(
+                    open_pos, quotes_by_symbol, _L, app_config=_app_config
+                )
+            else:
+                _stop_loss = _stop_loss_pct_for_config(_app_config)
+            _take_profit = _take_profit_pct_for_config(_app_config)
+            if _stop_loss > 0 or _take_profit > 0:
+                _pnl_pct = _directional_return_pct(
+                    open_pos.signal_type, float(open_pos.entry_price or 0), existing_pos_price
+                )
+                if _stop_loss > 0 and _pnl_pct <= -_stop_loss:
+                    _close_position(open_pos, existing_pos_price, now, db, reason="stop_loss_hit")
+                    action_summary["closed_pnl"] = open_pos.realized_pnl
+                    action_summary["exit_price"] = existing_pos_price
+                    action_summary["pnl_pct"] = round(_pnl_pct, 4)
+                    action_summary["action"] = "closed"
+                    action_summary["reason"] = "stop_loss_hit"
+                    _alpaca_pending.append((open_pos, "close"))
+                    actions.append(action_summary)
+                    continue
+                if _take_profit > 0 and _pnl_pct >= _take_profit:
+                    _trail_atr_pct = 0.0
+                    try:
+                        _tp_quote = (
+                            quotes_by_symbol.get(open_pos.execution_ticker)
+                            or quotes_by_symbol.get(underlying)
+                            or {}
+                        )
+                        _trail_atr_pct = float(
+                            (_tp_quote.get("technical_indicators") or {}).get("atr_14_pct") or 0.0
+                        )
+                    except (TypeError, ValueError):
+                        _trail_atr_pct = 0.0
+                    if _apply_run_length_trail(
+                        open_pos, existing_pos_price, _trail_atr_pct, _take_profit, now, _L
+                    ):
+                        action_summary["action"] = "trailing"
+                        action_summary["reason"] = "run_length_protection"
+                        action_summary["trailing_stop_price"] = open_pos.trailing_stop_price
+                        action_summary["best_price_seen"] = open_pos.best_price_seen
+                        action_summary["holding_window_until"] = _utc_iso(open_pos.holding_window_until)
+                        print(
+                            f"[paper] {underlying}: take-profit breached at {_pnl_pct:.2f}% — "
+                            f"converted to ATR trailing stop @ {open_pos.trailing_stop_price} "
+                            f"(run-length protection)"
+                        )
+                        actions.append(action_summary)
+                        continue
+                    _close_position(open_pos, existing_pos_price, now, db, reason="take_profit_hit")
+                    action_summary["closed_pnl"] = open_pos.realized_pnl
+                    action_summary["exit_price"] = existing_pos_price
+                    action_summary["pnl_pct"] = round(_pnl_pct, 4)
+                    action_summary["action"] = "closed"
+                    action_summary["reason"] = "take_profit_hit"
+                    _alpaca_pending.append((open_pos, "close"))
+                    actions.append(action_summary)
+                    continue
+
         # ── Directional signal ────────────────────────────────────────────────
         position_unchanged = (
             open_pos is not None
@@ -1711,6 +1842,11 @@ def process_signals(
 
         _base_amount = trade_amount if trade_amount and trade_amount > 0 else _L["paper_trade_amount"]
         _atr_pct = float(rec.get("atr_pct") or 0.0)
+        _exec_atr_pct = rec.get("execution_atr_pct")
+        if not _exec_atr_pct:
+            _exec_atr_pct = (
+                (quotes_by_symbol.get(execution_ticker) or {}).get("technical_indicators") or {}
+            ).get("atr_14_pct")
 
         if position_unchanged:
             # ── Opening range guard: no NEW exposure (accumulation) during
@@ -1733,7 +1869,9 @@ def process_signals(
 
             # ── Accumulation on re-confirmation ────────────────────────
             # When enabled, re-confirmed signals add additional shares up to
-            # max_multiplier × original_amount. The entry price is blended.
+            # max_multiplier × original_amount ONLY when the existing position
+            # is profitable (unrealized P&L > 0.25%) AND fresh incremental news
+            # exists (fail-closed when omitted).
             _accumulate_enabled = True
             _accum_max_mult = 5.0
             _ac_cfg = _L.get("accumulate_on_confirmation", {})
@@ -1751,7 +1889,42 @@ def process_signals(
                 except Exception:
                     pass
 
-            if _accumulate_enabled and entry_price > 0:
+            _accum_px = existing_pos_price if existing_pos_price > 0 else entry_price
+            _accum_pnl_pct = _directional_return_pct(
+                open_pos.signal_type, float(open_pos.entry_price or 0.0), _accum_px
+            )
+            if has_fresh_news_by_symbol is not None and underlying in has_fresh_news_by_symbol:
+                _has_fresh_news = bool(has_fresh_news_by_symbol[underlying])
+            elif "has_fresh_news" in rec and rec.get("has_fresh_news") is not None:
+                _has_fresh_news = bool(rec.get("has_fresh_news"))
+            else:
+                _has_fresh_news = False
+
+            _newest_ts_raw = rec.get("newest_article_ts")
+            if _has_fresh_news and _newest_ts_raw is not None and open_pos.entered_at is not None:
+                try:
+                    _newest_dt = (
+                        datetime.fromisoformat(str(_newest_ts_raw).replace("Z", "+00:00"))
+                        if isinstance(_newest_ts_raw, str)
+                        else _newest_ts_raw
+                    )
+                    _newest_utc = _safe_utc(_newest_dt)
+                    _entered_utc = _safe_utc(open_pos.entered_at)
+                    if _newest_utc is not None and _entered_utc is not None and _newest_utc <= _entered_utc:
+                        _has_fresh_news = False
+                except Exception:
+                    pass
+
+            _accum_gate_ok = (_accum_pnl_pct > 0.25) and _has_fresh_news and not rec.get("quarantined")
+            if _accumulate_enabled and entry_price > 0 and not _accum_gate_ok:
+                _block_reason = "unprofitable_position" if _accum_pnl_pct <= 0.25 else "no_fresh_news"
+                action_summary["accumulation_blocked_reason"] = _block_reason
+                print(
+                    f"[paper] {underlying} {signal_type}: accumulation blocked "
+                    f"(pnl={_accum_pnl_pct:.2f}%, has_fresh_news={_has_fresh_news}, reason={_block_reason})"
+                )
+
+            if _accumulate_enabled and entry_price > 0 and _accum_gate_ok:
                 # Ensure original_amount is set (first time or legacy position)
                 _orig = float(getattr(open_pos, "original_amount", None) or open_pos.amount or 0)
                 if open_pos.original_amount is None:
@@ -1762,7 +1935,12 @@ def process_signals(
                 # Compute the new desired size from the signal's size_pct
                 _new_size_pct = float(rec.get("size_pct", "100.0") or "100.0") / 100.0
                 _new_suggested = _compute_vol_normalized_amount(
-                    _base_amount, conviction_level, _atr_pct, ic_score=rec.get("ic_score")
+                    _base_amount,
+                    conviction_level,
+                    _atr_pct,
+                    ic_score=rec.get("ic_score"),
+                    leverage=leverage,
+                    execution_atr_pct=_exec_atr_pct,
                 ) * _new_size_pct
 
                 # Apply ramp stage cap; also update position's stage if promoted
@@ -1840,31 +2018,59 @@ def process_signals(
                             id=open_pos.id,
                         ), "open"))
 
+            _conv_rank = {"LOW": 0, "MEDIUM": 1, "HIGH": 2}
+            _type_rank = {"VOLATILE_EVENT": 0, "SCALP": 1, "SWING": 2, "POSITION": 3}
+            old_conv_rank = _conv_rank.get(
+                str(getattr(open_pos, "conviction_level", None) or "MEDIUM").upper(), 1
+            )
+            new_conv_rank = _conv_rank.get(conviction_level.upper(), 1)
+            old_rank = _type_rank.get((open_pos.trading_type or "SWING").upper(), 2)
+            new_rank = _type_rank.get(trading_type.upper(), 2)
+            _thesis_upgraded = (new_conv_rank > old_conv_rank) or (new_rank > old_rank)
+
             # Optionally reset the holding window when the thesis is re-confirmed
             if _cv.get("reset_window_on_confirmation", True):
-                _type_rank = {"VOLATILE_EVENT": 0, "SCALP": 1, "SWING": 2, "POSITION": 3}
-                old_rank = _type_rank.get((open_pos.trading_type or "SWING").upper(), 2)
-                new_rank = _type_rank.get(trading_type.upper(), 2)
-                _max_mins = _cv.get("max_holding_minutes", {}).get(trading_type, holding_minutes * 3)
-                entered_naive = _safe_utc(open_pos.entered_at)
-                hard_cap = entered_naive + timedelta(minutes=_max_mins) if entered_naive else None
-                proposed = now + timedelta(minutes=holding_minutes)
-                if new_rank >= old_rank:
-                    new_window = min(proposed, hard_cap) if hard_cap else proposed
+                if open_pos.trailing_stop_price is not None and not _thesis_upgraded:
+                    # Preserve active trailing stop, best_price_seen, 999d window,
+                    # and conviction_level unless the incoming thesis actually upgraded.
+                    action_summary["action"] = (
+                        "accumulated" if action_summary.get("accumulated_amount", 0) > 0 else "held"
+                    )
+                    action_summary["reason"] = (
+                        "accumulated_trailing_preserved"
+                        if action_summary.get("accumulated_amount", 0) > 0
+                        else "trailing_stop_preserved"
+                    )
+                    action_summary["trailing_stop_price"] = open_pos.trailing_stop_price
+                    if open_pos.holding_window_until is not None:
+                        action_summary["holding_window_until"] = _utc_iso(open_pos.holding_window_until)
                 else:
-                    cur_win = _safe_utc(open_pos.holding_window_until)
-                    new_window = min(cur_win, proposed) if cur_win else proposed
-                open_pos.holding_window_until = new_window
-                open_pos.conviction_level = conviction_level
-                open_pos.trading_type = trading_type
-                # Thesis re-confirmed: clear any trailing stop
-                open_pos.trailing_stop_price = None
-                open_pos.best_price_seen = None
-                action_summary["action"] = "accumulated" if action_summary.get("accumulated_amount", 0) > 0 else "held"
-                action_summary["reason"] = "window_reset" if new_rank >= old_rank else "window_shortened"
-                action_summary["holding_window_until"] = _utc_iso(new_window)
-                if action_summary.get("accumulated_amount", 0) > 0:
-                    action_summary["reason"] = "accumulated_" + action_summary["reason"]
+                    _max_mins = _cv.get("max_holding_minutes", {}).get(trading_type, holding_minutes * 3)
+                    entered_naive = _safe_utc(open_pos.entered_at)
+                    hard_cap = entered_naive + timedelta(minutes=_max_mins) if entered_naive else None
+                    proposed = now + timedelta(minutes=holding_minutes)
+                    if new_rank >= old_rank:
+                        if _thesis_upgraded and hard_cap is not None and hard_cap <= now:
+                            new_window = proposed
+                        else:
+                            new_window = min(proposed, hard_cap) if hard_cap else proposed
+                    else:
+                        cur_win = _safe_utc(open_pos.holding_window_until)
+                        new_window = min(cur_win, proposed) if cur_win else proposed
+                    open_pos.holding_window_until = new_window
+                    open_pos.conviction_level = conviction_level
+                    open_pos.trading_type = trading_type
+                    if _thesis_upgraded:
+                        # Thesis upgraded: clear any trailing stop so upgraded thesis runs fresh
+                        open_pos.trailing_stop_price = None
+                        open_pos.best_price_seen = None
+                    action_summary["action"] = (
+                        "accumulated" if action_summary.get("accumulated_amount", 0) > 0 else "held"
+                    )
+                    action_summary["reason"] = "window_reset" if new_rank >= old_rank else "window_shortened"
+                    action_summary["holding_window_until"] = _utc_iso(new_window)
+                    if action_summary.get("accumulated_amount", 0) > 0:
+                        action_summary["reason"] = "accumulated_" + action_summary["reason"]
             else:
                 action_summary["action"] = "accumulated" if action_summary.get("accumulated_amount", 0) > 0 else "held"
                 action_summary["reason"] = "accumulated" if action_summary.get("accumulated_amount", 0) > 0 else "same_ticker_leverage_direction"
@@ -1892,69 +2098,8 @@ def process_signals(
                     actions.append(action_summary)
                     continue
 
-        # ── Stop-loss / Take-profit check on existing position ──
-        # These checks are INDEPENDENT of signal direction — a losing position
-        # should be cut (or winner taken) regardless of what the sentiment model
-        # currently says.  Previously the guard `signal_type == open_pos.signal_type`
-        # meant that when sentiment flipped (e.g. LONG→SHORT) the stop-loss was
-        # never re-checked, allowing losses to compound.  Running this BEFORE
-        # flip handling means a held-through-flip position is still protected by
-        # its stop-loss / take-profit.
-        if open_pos is not None and existing_pos_price > 0:
-            # Use adaptive stop loss if enabled, otherwise use fixed
-            _adaptive_cfg = _L.get("adaptive_stops", {})
-            if _adaptive_cfg.get("enabled", False):
-                _stop_loss = _calculate_adaptive_stop_loss(open_pos, quotes_by_symbol, _L)
-            else:
-                _stop_loss = _stop_loss_pct_for_config(_app_config)
-            _take_profit = _take_profit_pct_for_config(_app_config)
-            if _stop_loss > 0 or _take_profit > 0:
-                _pnl_pct = _directional_return_pct(open_pos.signal_type, float(open_pos.entry_price or 0), existing_pos_price)
-                if _stop_loss > 0 and _pnl_pct <= -_stop_loss:
-                    _close_position(open_pos, existing_pos_price, now, db, reason="stop_loss_hit")
-                    action_summary["closed_pnl"] = open_pos.realized_pnl
-                    action_summary["exit_price"] = existing_pos_price
-                    action_summary["pnl_pct"] = round(_pnl_pct, 4)
-                    action_summary["action"] = "closed"
-                    action_summary["reason"] = "stop_loss_hit"
-                    _alpaca_pending.append((open_pos, "close"))
-                    actions.append(action_summary)
-                    continue
-                if _take_profit > 0 and _pnl_pct >= _take_profit:
-                    # Run-length protection: high-conviction single-stock swing
-                    # winners convert to a widened ATR trailing stop instead of
-                    # hard-closing at the fixed take-profit, letting the trend
-                    # compound (NOW/NET/NVDA-style multi-week moves).
-                    _trail_atr_pct = 0.0
-                    try:
-                        _tp_quote = quotes_by_symbol.get(open_pos.execution_ticker) or quotes_by_symbol.get(underlying) or {}
-                        _trail_atr_pct = float((_tp_quote.get("technical_indicators") or {}).get("atr_14_pct") or 0.0)
-                    except (TypeError, ValueError):
-                        _trail_atr_pct = 0.0
-                    if _apply_run_length_trail(open_pos, existing_pos_price, _trail_atr_pct, _take_profit, now, _L):
-                        action_summary["action"] = "trailing"
-                        action_summary["reason"] = "run_length_protection"
-                        action_summary["trailing_stop_price"] = open_pos.trailing_stop_price
-                        action_summary["best_price_seen"] = open_pos.best_price_seen
-                        action_summary["holding_window_until"] = _utc_iso(open_pos.holding_window_until)
-                        print(
-                            f"[paper] {underlying}: take-profit breached at {_pnl_pct:.2f}% — "
-                            f"converted to ATR trailing stop @ {open_pos.trailing_stop_price} "
-                            f"(run-length protection)"
-                        )
-                        actions.append(action_summary)
-                        continue
-                    _close_position(open_pos, existing_pos_price, now, db, reason="take_profit_hit")
-                    action_summary["closed_pnl"] = open_pos.realized_pnl
-                    action_summary["exit_price"] = existing_pos_price
-                    action_summary["pnl_pct"] = round(_pnl_pct, 4)
-                    action_summary["action"] = "closed"
-                    action_summary["reason"] = "take_profit_hit"
-                    _alpaca_pending.append((open_pos, "close"))
-                    actions.append(action_summary)
-                    continue
-
         # ── Direction flip / ticker-leverage change ──
+        # (Stop-loss / take-profit already evaluated above prior to position_unchanged.)
         # Flip management (Choice B): a LOW/MEDIUM conviction flip HOLDS the
         # position ("stay the course") instead of churning out at sub-dollar
         # P&L.  Only a HIGH conviction flip (or a strong-score MEDIUM flip)
@@ -2018,6 +2163,23 @@ def process_signals(
             actions.append(action_summary)
             continue
 
+        # ── Negative-edge quarantine: a symbol with proven negative edge
+        # (trailing signed IC <= 0 or profit factor < 0.85 over >= 20
+        # observations) gets a 0x size multiplier. Exits above still run;
+        # the decision log keeps shadow-tracking the symbol until IC recovers.
+        if signal_type in ("LONG", "SHORT") and rec.get("quarantined"):
+            action_summary["action"] = "skipped"
+            action_summary["reason"] = "quarantine_negative_edge"
+            action_summary["quarantine"] = rec.get("quarantine_info") or {
+                "quarantine_reason": rec.get("quarantine_reason")
+            }
+            print(
+                f"[paper] {underlying} {signal_type}: skipped — quarantined "
+                f"({rec.get('quarantine_reason') or 'negative edge'}); shadow-tracking only"
+            )
+            actions.append(action_summary)
+            continue
+
         # ── Opening range guard: no NEW exposure before the range forms /
         # against the opening break. Runs after stop-loss / take-profit /
         # flip-close above so lifecycle exits keep working during the wait.
@@ -2044,7 +2206,42 @@ def process_signals(
         #   - same-direction ticker/leverage changes (e.g. SPY→SQQQ on a SHORT)
         # Accumulation (position_unchanged) is NOT gated — adding to a thesis.
         _same_dir_change = open_pos is not None and not is_direction_flip
-        if not (is_direction_flip and _flip_early_close) and not _same_dir_change and not _confirmation_ready(underlying, signal_type, now):
+
+        # ── Price-extension ("already priced in") gate + fast-lane confirmation.
+        # Only NEW exposure is assessed (same-direction ticker/leverage changes
+        # and approved flips keep their existing thesis).
+        _ext = None
+        _ext_size_mult = 1.0
+        if signal_type in ("LONG", "SHORT") and not _same_dir_change:
+            _ext = _price_extension_assessment(rec, signal_type, underlying)
+        if _ext is not None:
+            action_summary["price_extension"] = _ext
+            if _ext["skip"]:
+                action_summary["action"] = "skipped"
+                action_summary["reason"] = "skip_priced_in"
+                print(
+                    f"[paper] {underlying} {signal_type}: skipped — already priced in "
+                    f"({_ext['extension_atr']:.1f}x ATR since news, RSI5m={_ext['rsi_5m']:.0f})"
+                )
+                actions.append(action_summary)
+                continue
+            if _ext["extended"]:
+                _ext_size_mult = _ext["size_mult"]
+                print(
+                    f"[paper] {underlying} {signal_type}: extended move "
+                    f"({_ext['extension_atr']:.1f}x ATR, RSI5m={_ext['rsi_5m']:.0f}) — initial size x{_ext_size_mult:.2f}"
+                )
+        _fast_lane_cfg = _L.get("fast_lane") or {}
+        _fast_lane_confirmed = bool(
+            rec.get("is_fast_lane")
+            and _fast_lane_cfg.get("enabled", True)
+            and _ext is not None
+            and not _ext["extended"]
+            and _ext["vol_ratio_5m"] > float(_fast_lane_cfg.get("min_vol_ratio", 1.3))
+        )
+        if _fast_lane_confirmed:
+            print(f"[paper] {underlying} {signal_type}: fast-lane price+volume confirmation — skipping multi-run wait")
+        if not (is_direction_flip and _flip_early_close) and not _same_dir_change and not _fast_lane_confirmed and not _confirmation_ready(underlying, signal_type, now):
             _streak = _confirmation_streaks.get(
                 (underlying.upper(), signal_type.upper()), (None, 0)
             )[1]
@@ -2113,11 +2310,18 @@ def process_signals(
         if getattr(_app_config, "alpaca_fixed_order_size", False):
             _amount = _base_amount
         else:
-            _amount = _compute_vol_normalized_amount(_base_amount, conviction_level, _atr_pct, ic_score=rec.get("ic_score"))
+            _amount = _compute_vol_normalized_amount(
+                _base_amount,
+                conviction_level,
+                _atr_pct,
+                ic_score=rec.get("ic_score"),
+                leverage=leverage,
+                execution_atr_pct=_exec_atr_pct,
+            )
 
         # Apply continuous entry size_pct scaling (sigmoid allocation)
         _size_pct = float(rec.get("size_pct", "100.0") or "100.0") / 100.0
-        _amount *= _size_pct
+        _amount *= _size_pct * _ext_size_mult
 
         # ── Overnight de-risk gate for NEW entries ─────────────────────
         # No fresh 3x exposure after the de-risk start time: a 3x scalp opened
@@ -2134,8 +2338,9 @@ def process_signals(
             continue
 
         _MIN_INITIAL_ENTRY_PCT = 0.25
-        _min_initial = max(_base_amount * _MIN_INITIAL_ENTRY_PCT, _min_trade_size_usd())
-        _amount = max(_amount, _min_initial)
+        _lev_int = _leverage_int(leverage)
+        _min_initial = max((_base_amount / _lev_int) * _MIN_INITIAL_ENTRY_PCT, _min_trade_size_usd() / _lev_int)
+        _amount = round(max(_amount, _min_initial), 2)
 
         # ── Ramp stage tracking (stored for accumulation logic) ──────
         _ramp_stage_entry = str(rec.get("ramp_stage") or "full")
@@ -2150,13 +2355,13 @@ def process_signals(
                 print(f"[paper] {underlying} {signal_type}: skipped — portfolio cap reached (${_open_exposure:.2f} / ${_portfolio_cap:.2f})")
                 actions.append(action_summary)
                 continue
-            _amount = min(_amount, _remaining)
+            _amount = round(min(_amount, _remaining), 2)
 
             # A trade that can't reach the minimum size after the portfolio
             # cap isn't worth the fees/churn — skip it (dust floor re-checked
             # after the cap shrink; the broker dispatch applies the same
             # notional floor independently of any cap).
-            _min_size = _min_trade_size_usd()
+            _min_size = _min_trade_size_usd() / _lev_int
             if _min_size > 0 and _amount < _min_size:
                 action_summary["action"] = "skipped"
                 action_summary["reason"] = "min_trade_size"
@@ -2351,6 +2556,228 @@ def close_positions_for_removed_symbols(db, removed_symbols: List[str]) -> List[
         db.commit()
 
     return closed_positions
+
+
+def check_open_positions_stops(
+    db,
+    price_client: Any = None,
+    now: Optional[datetime] = None,
+    check_market_hours: bool = True,
+) -> List[Dict[str, Any]]:
+    """Lightweight 60s active-hours stop monitor for open paper trades.
+
+    Checks trailing stops (respecting trailing warmup without skipping SL),
+    hard/adaptive stop-loss, and take-profit / run-length protection against
+    real-time quotes. Ratchets trailing stops on favorable moves, commits DB
+    once, and dispatches Alpaca closes directly via maybe_execute_alpaca_order()
+    (bypassing _dispatch_alpaca_orders' 30-min _last_order_times cooldown).
+    """
+    from database.models import PaperTrade
+    from services.app_config import get_or_create_app_config
+    from services.alpaca_broker import (
+        _is_extended_hours_now,
+        _is_regular_market_hours_now,
+        maybe_execute_alpaca_order,
+    )
+    from services.data_ingestion.yfinance_client import PriceClient
+
+    config = get_or_create_app_config(db)
+    if check_market_hours:
+        if not (_is_regular_market_hours_now() or _is_extended_hours_now(config)):
+            return []
+
+    open_positions = db.query(PaperTrade).filter(PaperTrade.exited_at.is_(None)).all()
+    if not open_positions:
+        return []
+
+    now_utc = _safe_utc(now) or _safe_utc(datetime.now(timezone.utc))
+    refresh_rule_overrides(db)
+    client = price_client or PriceClient()
+    quote_cache: Dict[str, float] = {}
+    actions: List[Dict[str, Any]] = []
+    closed_for_alpaca: List[PaperTrade] = []
+    dirty = False
+
+    for pos in open_positions:
+        try:
+            ticker = str(pos.execution_ticker or pos.underlying or "").upper().strip()
+            if not ticker:
+                continue
+            if ticker not in quote_cache:
+                quote = client.get_realtime_quote(ticker)
+                quote_cache[ticker] = float(
+                    (quote or {}).get("current_price") or (quote or {}).get("price") or 0.0
+                )
+            current_price = quote_cache.get(ticker, 0.0)
+            if current_price <= 0:
+                continue
+
+            entry_price = float(pos.entry_price or 0.0)
+            quotes_stub: Dict[str, Dict[str, Any]] = {
+                ticker: {"current_price": current_price, "price": current_price}
+            }
+
+            # 1. Trailing stop check (skip trigger during warmup, never skip SL)
+            if pos.trailing_stop_price is not None:
+                stop_px = float(pos.trailing_stop_price or 0.0)
+                in_warmup = _trailing_warmup_blocks(pos, now_utc)
+                if not in_warmup and stop_px > 0:
+                    trailing_hit = (
+                        (pos.signal_type == "LONG" and current_price <= stop_px)
+                        or (pos.signal_type == "SHORT" and current_price >= stop_px)
+                    )
+                    if trailing_hit:
+                        _close_position(pos, current_price, now_utc, db, reason="trailing_stop_hit")
+                        closed_for_alpaca.append(pos)
+                        actions.append({
+                            "underlying": pos.underlying,
+                            "execution_ticker": ticker,
+                            "signal_type": pos.signal_type,
+                            "action": "closed",
+                            "reason": "trailing_stop_hit",
+                            "exit_price": current_price,
+                            "closed_pnl": pos.realized_pnl,
+                        })
+                        continue
+
+                # Ratchet trailing stop monotonically on favorable move
+                _tight_default = (
+                    float(_L.get("trailing_stop", {}).get("tighten_factor", 0.5))
+                    * _stop_loss_pct_for_config(config)
+                    / 100.0
+                )
+                if pos.signal_type == "LONG":
+                    old_best = float(pos.best_price_seen or 0.0) or entry_price
+                    if old_best > 0 and current_price > old_best:
+                        buf = (
+                            abs(old_best - stop_px) / old_best
+                            if (stop_px > 0 and old_best > stop_px)
+                            else _tight_default
+                        )
+                        new_stop = round(current_price * (1.0 - buf), 4)
+                        pos.best_price_seen = current_price
+                        if new_stop > stop_px:
+                            pos.trailing_stop_price = new_stop
+                        dirty = True
+                        actions.append({
+                            "underlying": pos.underlying,
+                            "execution_ticker": ticker,
+                            "signal_type": pos.signal_type,
+                            "action": "ratcheted",
+                            "best_price_seen": pos.best_price_seen,
+                            "trailing_stop_price": pos.trailing_stop_price,
+                        })
+                else:
+                    old_best = float(pos.best_price_seen or 0.0) or entry_price
+                    if old_best > 0 and current_price < old_best:
+                        buf = (
+                            abs(stop_px - old_best) / old_best
+                            if (stop_px > old_best > 0)
+                            else _tight_default
+                        )
+                        new_stop = round(current_price * (1.0 + buf), 4)
+                        pos.best_price_seen = current_price
+                        if stop_px <= 0 or new_stop < stop_px:
+                            pos.trailing_stop_price = new_stop
+                        dirty = True
+                        actions.append({
+                            "underlying": pos.underlying,
+                            "execution_ticker": ticker,
+                            "signal_type": pos.signal_type,
+                            "action": "ratcheted",
+                            "best_price_seen": pos.best_price_seen,
+                            "trailing_stop_price": pos.trailing_stop_price,
+                        })
+
+            # 2. Hard / adaptive Stop-Loss and Take-Profit check
+            if entry_price <= 0:
+                continue
+
+            _atr_pct = 0.0
+            _ti_fn = getattr(client, "compute_technical_indicators", None)
+            if callable(_ti_fn):
+                try:
+                    _ti = _ti_fn(ticker, db) or {}
+                    _atr_pct = float(_ti.get("atr_14_pct") or 0.0)
+                except Exception:
+                    _atr_pct = 0.0
+                _underlying_sym = str(getattr(pos, "underlying", "") or "").upper().strip()
+                if _atr_pct <= 0 and _underlying_sym and ticker != _underlying_sym:
+                    try:
+                        _ti_base = _ti_fn(_underlying_sym, db) or {}
+                        _base_atr = float(_ti_base.get("atr_14_pct") or 0.0)
+                        if _base_atr > 0:
+                            _atr_pct = _base_atr * _leverage_int(getattr(pos, "leverage", "1x"))
+                    except Exception:
+                        _atr_pct = 0.0
+            if _atr_pct > 0:
+                quotes_stub[ticker]["technical_indicators"] = {"atr_14_pct": _atr_pct}
+
+            if _L.get("adaptive_stops", {}).get("enabled", False):
+                _stop_loss = _calculate_adaptive_stop_loss(pos, quotes_stub, _L, app_config=config)
+            else:
+                _stop_loss = _stop_loss_pct_for_config(config)
+            _take_profit = _take_profit_pct_for_config(config)
+            _pnl_pct = _directional_return_pct(pos.signal_type, entry_price, current_price)
+
+            if _stop_loss > 0 and _pnl_pct <= -_stop_loss:
+                _close_position(pos, current_price, now_utc, db, reason="stop_loss_hit")
+                closed_for_alpaca.append(pos)
+                actions.append({
+                    "underlying": pos.underlying,
+                    "execution_ticker": ticker,
+                    "signal_type": pos.signal_type,
+                    "action": "closed",
+                    "reason": "stop_loss_hit",
+                    "exit_price": current_price,
+                    "closed_pnl": pos.realized_pnl,
+                    "pnl_pct": round(_pnl_pct, 4),
+                })
+                continue
+
+            if _take_profit > 0 and _pnl_pct >= _take_profit:
+                if _apply_run_length_trail(pos, current_price, _atr_pct, _take_profit, now_utc, _L):
+                    dirty = True
+                    actions.append({
+                        "underlying": pos.underlying,
+                        "execution_ticker": ticker,
+                        "signal_type": pos.signal_type,
+                        "action": "trailing",
+                        "reason": "run_length_protection",
+                        "trailing_stop_price": pos.trailing_stop_price,
+                        "best_price_seen": pos.best_price_seen,
+                    })
+                    continue
+                _close_position(pos, current_price, now_utc, db, reason="take_profit_hit")
+                closed_for_alpaca.append(pos)
+                actions.append({
+                    "underlying": pos.underlying,
+                    "execution_ticker": ticker,
+                    "signal_type": pos.signal_type,
+                    "action": "closed",
+                    "reason": "take_profit_hit",
+                    "exit_price": current_price,
+                    "closed_pnl": pos.realized_pnl,
+                    "pnl_pct": round(_pnl_pct, 4),
+                })
+        except Exception as pos_exc:
+            print(f"[stop-monitor] error checking {getattr(pos, 'execution_ticker', '?')}: {pos_exc}")
+
+    if dirty or closed_for_alpaca:
+        db.commit()
+
+    exec_mode = str(getattr(config, "alpaca_execution_mode", "off") or "off").strip().lower()
+    if closed_for_alpaca and exec_mode in {"paper", "live"}:
+        for closed_pos in closed_for_alpaca:
+            try:
+                maybe_execute_alpaca_order(db, closed_pos, "close", config)
+            except Exception as alpaca_exc:
+                print(
+                    f"[stop-monitor] alpaca close error for "
+                    f"{getattr(closed_pos, 'execution_ticker', '?')}: {alpaca_exc}"
+                )
+
+    return actions
 
 
 def _dispatch_alpaca_orders(db, pending: list, config) -> None:
@@ -2579,7 +3006,8 @@ def _dispatch_alpaca_orders(db, pending: list, config) -> None:
             # notional can't clear the configured minimum so fee drag on
             # micro/dust orders never reaches the broker.
             _open_notional = float(getattr(trade, "amount", 0.0) or 0.0)
-            _min_notional = _min_trade_size_usd()
+            _trade_lev = _leverage_int(getattr(trade, "leverage", "1x"))
+            _min_notional = _min_trade_size_usd() / _trade_lev
             if _min_notional > 0 and _open_notional < _min_notional:
                 print(
                     f"[alpaca] DUST: skipping open for {_sym} — notional ${_open_notional:.2f} "

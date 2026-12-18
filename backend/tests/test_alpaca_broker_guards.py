@@ -13,9 +13,6 @@ import os
 import unittest
 from unittest.mock import MagicMock, patch
 
-# Mock httpx BEFORE importing alpaca_broker (which imports httpx at module level)
-sys.modules['httpx'] = MagicMock()
-
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 

@@ -213,6 +213,87 @@ class PriceClient:
         
         return None
     
+    def compute_intraday_metrics(
+        self,
+        symbol: str,
+        pre_news_ts: Optional[datetime] = None,
+        rsi_period: int = 14,
+        atr_period: int = 14,
+        vol_lookback: int = 20,
+    ) -> Dict[str, Any]:
+        """5-minute VWAP / ATR / RSI / volume-ratio snapshot for the price-extension gate.
+
+        ``pre_news_price`` is the close of the last 5m bar at or before
+        ``pre_news_ts`` (default: 60 minutes before the latest bar). Returns
+        ``{"data_available": False}`` when intraday data is missing or too thin,
+        so callers can fail open.
+        """
+        empty: Dict[str, Any] = {"data_available": False, "symbol": str(symbol).upper()}
+        df = self.get_intraday_data(symbol, interval="5m", period="5d")
+        if df is None or len(df) < max(rsi_period, atr_period) + 2:
+            return empty
+        try:
+            df = df.dropna(subset=["Close", "High", "Low"]).copy()
+            close = df["Close"].astype(float)
+            high = df["High"].astype(float)
+            low = df["Low"].astype(float)
+            volume = df["Volume"].astype(float) if "Volume" in df.columns else pd.Series(0.0, index=df.index)
+            current_price = float(close.iloc[-1])
+            if current_price <= 0:
+                return empty
+
+            # True range → simple-mean ATR over the last N bars.
+            prev_close = close.shift(1)
+            tr = pd.concat([(high - low), (high - prev_close).abs(), (low - prev_close).abs()], axis=1).max(axis=1)
+            atr = float(tr.iloc[-atr_period:].mean())
+
+            # RSI from simple-mean gains/losses of the last N close-to-close changes.
+            deltas = close.diff().dropna().iloc[-rsi_period:]
+            avg_gain = float(deltas.clip(lower=0.0).mean())
+            avg_loss = float((-deltas.clip(upper=0.0)).mean())
+            if avg_loss <= 0.0:
+                rsi = 100.0 if avg_gain > 0 else 50.0
+            else:
+                rsi = 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
+
+            # Session VWAP (latest trading date in the index).
+            last_date = df.index[-1].date()
+            session = df[[ts.date() == last_date for ts in df.index]]
+            sess_vol = volume.loc[session.index]
+            typical = (high.loc[session.index] + low.loc[session.index] + close.loc[session.index]) / 3.0
+            vwap = float((typical * sess_vol).sum() / sess_vol.sum()) if float(sess_vol.sum()) > 0 else current_price
+
+            # Last-bar volume vs trailing average.
+            prior_vol = volume.iloc[-(vol_lookback + 1):-1]
+            avg_vol = float(prior_vol.mean()) if len(prior_vol) else 0.0
+            vol_ratio = float(volume.iloc[-1] / avg_vol) if avg_vol > 0 else 1.0
+
+            # Price when the news first broke.
+            if pre_news_ts is not None:
+                ts = pre_news_ts if pre_news_ts.tzinfo else pre_news_ts.replace(tzinfo=timezone.utc)
+                idx_ts = df.index
+                if getattr(idx_ts, "tz", None) is None:
+                    idx_ts = idx_ts.tz_localize(timezone.utc)
+                before = close[idx_ts <= pd.Timestamp(ts)]
+                pre_news_price = float(before.iloc[-1]) if len(before) else float(close.iloc[0])
+            else:
+                pre_news_price = float(close.iloc[max(0, len(close) - 13)])  # ~60 min earlier
+
+            return {
+                "data_available": True,
+                "symbol": str(symbol).upper(),
+                "current_price": current_price,
+                "vwap": vwap,
+                "intraday_atr": atr,
+                "intraday_atr_pct": (atr / current_price) * 100.0,
+                "rsi_5m": float(rsi),
+                "vol_ratio_5m": vol_ratio,
+                "pre_news_price": pre_news_price,
+            }
+        except Exception as exc:
+            print(f"Intraday metrics failed for {symbol}: {exc}")
+            return empty
+
     def get_price_range(
         self,
         symbol: str,

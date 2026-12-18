@@ -24,13 +24,16 @@ from config.market_constants import SYMBOL_RELEVANCE_TERMS
 from schemas.analysis import AnalysisRequest, AnalysisResponse, SentimentScore, TradingSignal, BacktestResults
 from services.analysis.cache_service import PriceCacheService
 from services.analysis.sentiment_service import SentimentService
+from services.sentiment.engine import SentimentEngine
 from services.symbol_proxy_terms import ensure_symbol_proxy_terms_fresh
 from services.analysis.signal_service import SignalService
 from services.analysis.market_data_service import MarketDataService
 from services.analysis.materiality_service import MaterialityService
 from services.analysis.hysteresis_service import HysteresisService
 from services.analysis.persistence_service import PersistenceService
+from services.analysis.rolling_sentiment import blend_with_history, load_recent_scores
 from services.analysis.backtest_service import BacktestService
+from services.regime import market_regime_from_price_context
 from services.risk_policy_runtime import build_crazy_ramp_context
 from database.models import ScrapedArticle
 
@@ -158,6 +161,10 @@ class PipelineService:
         self.symbols = list({s.upper() for s in (request.symbols or [])})
         if not self.symbols:
             self.symbols = self._get_default_symbols()
+        # Scheduler/CLI callers never go through the router, so make sure the
+        # engine class-level backend reflects the admin-configured backend.
+        self.inference_backend = str(getattr(config, "inference_backend", None) or self.inference_backend or "ollama")
+        SentimentEngine.set_backend(self.inference_backend)
         self.model_name = self._resolve_active_model_name(config)
         self.timestamp = datetime.now(timezone.utc).isoformat()
         self._run_started = time.time()
@@ -255,6 +262,46 @@ class PipelineService:
                 symbols=self.symbols,
                 model_name=extraction_model or self.model_name,
             )
+            reasoning_model = str(getattr(config, "reasoning_model", "") or "").strip()
+
+            # ── Stage 1.75: Web research (optional) ──────────────────────────
+            web_context_by_symbol: Dict[str, str] = {}
+            web_items_by_symbol: Dict[str, List[Dict[str, str]]] = {}
+            if bool(getattr(config, "web_research_enabled", False)):
+                try:
+                    web_context_by_symbol, web_items_by_symbol = await self._sentiment.get_symbol_web_research(
+                        symbols=self.symbols,
+                        enabled=True,
+                        max_items_per_symbol=int(getattr(config, "web_research_max_items", 10) or 10),
+                        max_age_days=int(getattr(config, "web_research_max_age_days", 5) or 5),
+                        symbol_company_aliases=dict(getattr(config, "symbol_company_aliases", {}) or {}),
+                    )
+                except Exception as web_exc:
+                    print(f"[pipeline] web research failed (non-fatal): {web_exc}")
+
+            # ── Previous state (hysteresis + signal decay inputs) ────────────
+            previous_state = self._hysteresis.latest_previous_analysis_state(db)
+            previous_signal: Optional[TradingSignal] = None
+            signal_age_hours = 0.0
+            if previous_state:
+                prev_response = previous_state.get("response") or {}
+                prev_payload = (
+                    prev_response.get("blue_team_signal") or prev_response.get("trading_signal")
+                    if isinstance(prev_response, dict) else None
+                )
+                if isinstance(prev_payload, dict):
+                    try:
+                        previous_signal = TradingSignal.model_validate(prev_payload)
+                    except Exception:
+                        previous_signal = None
+                _prev_ts = getattr(previous_state.get("analysis"), "timestamp", None)
+                if _prev_ts is not None:
+                    if _prev_ts.tzinfo is None:
+                        _prev_ts = _prev_ts.replace(tzinfo=timezone.utc)
+                    signal_age_hours = max(
+                        0.0, (datetime.now(timezone.utc) - _prev_ts).total_seconds() / 3600.0
+                    )
+
             sentiment_results, sentiment_trace = await self._sentiment.analyze_sentiment(
                 posts=posts,
                 symbols=self.symbols,
@@ -262,8 +309,17 @@ class PipelineService:
                 prompt_overrides=prompt_overrides,
                 model_name=self.model_name,
                 extraction_model=extraction_model or None,
+                reasoning_model=reasoning_model or None,
+                web_context_by_symbol=web_context_by_symbol,
                 symbol_proxy_terms_by_symbol=symbol_proxy_terms_by_symbol,
+                openai_base_url=getattr(config, "openai_base_url", None),
+                openai_model=getattr(config, "openai_model", None),
+                cloud_provider=getattr(config, "cloud_provider", None),
             )
+
+            # ── Rolling sentiment smoothing ──────────────────────────────────
+            raw_sentiment_results = {k: dict(v) for k, v in sentiment_results.items()}
+            sentiment_results = self._apply_rolling_sentiment(db, sentiment_results)
             # Merge stage_metrics from sentiment trace (contains stage1/stage2 details)
             trace_stage_metrics = sentiment_trace.get("stage_metrics", {})
             if trace_stage_metrics:
@@ -293,13 +349,26 @@ class PipelineService:
             price_context = self._market.inject_technical_context(
                 price_context, self.symbols, db,
             )
-            consensus_signal = self._signal.generate_trading_signal(
+            risk_profile = str(getattr(config, "risk_profile", None) or "moderate")
+            use_closed_market_hysteresis = bool(
+                previous_state and self._hysteresis.is_closed_market_session(quotes_by_symbol)
+            )
+            blue_team_signal = self._signal.generate_trading_signal(
                 sentiment_results=sentiment_results,
                 quotes_by_symbol=quotes_by_symbol,
-                risk_profile=str(getattr(config, "risk_profile", None) or "moderate"),
-                previous_signal=None,
+                risk_profile=risk_profile,
+                previous_signal=previous_signal,
+                stability_mode="closed_market_hysteresis" if use_closed_market_hysteresis else "normal",
                 price_context=price_context,
+                signal_age_hours=signal_age_hours,
+                crazy_ramp_context=await build_crazy_ramp_context(
+                    symbols=self.symbols,
+                    risk_profile=risk_profile,
+                    risk_policy=dict(getattr(config, "risk_policy", {}) or {}),
+                    price_context=price_context,
+                ),
             )
+            consensus_signal = blue_team_signal
             stage_metrics["signal"] = {
                 "status": "completed",
                 "model_name": "",
@@ -317,8 +386,8 @@ class PipelineService:
                 sentiment_results=sentiment_results,
                 price_context=price_context,
                 quotes_by_symbol=quotes_by_symbol,
-                previous_state=self._hysteresis.latest_previous_analysis_state(db),
-                candidate_signal=consensus_signal,
+                previous_state=previous_state,
+                candidate_signal=blue_team_signal,
                 per_symbol_counts=ingestion_trace.get("per_symbol_article_counts"),
             )
             materiality_details: Dict[str, Any] = {"checked": True, "blocked": not is_material}
@@ -335,6 +404,69 @@ class PipelineService:
                     "rolling_baseline": materiality_details.get("rolling_baseline"),
                 },
             }
+
+            # Materiality gate blocked: keep the previous signal (hysteresis).
+            if not is_material and previous_signal is not None:
+                blue_team_signal = previous_signal
+                consensus_signal = previous_signal
+
+            # ── Stage 4b: Red-team review + consensus ────────────────────────
+            red_team_review = None
+            red_team_debug = None
+            if bool(getattr(config, "red_team_enabled", True)):
+                red_team_started_at = time.time()
+                red_model = reasoning_model or self.model_name
+                try:
+                    red_context = self._signal.build_red_team_context(
+                        symbols=self.symbols,
+                        posts=posts,
+                        sentiment_results=sentiment_results,
+                        trading_signal=blue_team_signal,
+                        price_context=price_context,
+                        quotes_by_symbol=quotes_by_symbol,
+                        market_validation=market_validation or {},
+                    )
+                    red_team_review, red_team_debug = await asyncio.to_thread(
+                        self._signal.run_red_team_review,
+                        model_name=red_model,
+                        context={"raw_context": json.dumps(red_context, ensure_ascii=True, default=str, indent=2)},
+                    )
+                    consensus_signal = self._signal.build_consensus_trading_signal(
+                        blue_team_signal=blue_team_signal,
+                        red_team_review=red_team_review,
+                        quotes_by_symbol=quotes_by_symbol,
+                        risk_profile=risk_profile,
+                        regime=market_regime_from_price_context(price_context),
+                    )
+                    if red_team_debug and red_team_review:
+                        red_team_debug.signal_changes = self._signal.build_red_team_signal_changes(
+                            blue_team_signal, consensus_signal, red_team_review,
+                        )
+                    stage_metrics["red_team"] = {
+                        "status": "completed",
+                        "model_name": red_model,
+                        "duration_ms": (time.time() - red_team_started_at) * 1000,
+                        "item_count": len(self.symbols),
+                        "details": {"reviewed_symbols": len(self.symbols)},
+                    }
+                except Exception as rt_exc:
+                    print(f"[red-team] stage FAILED (non-fatal, keeping blue-team signal): {rt_exc}")
+                    consensus_signal = blue_team_signal
+                    stage_metrics["red_team"] = {
+                        "status": "skipped",
+                        "model_name": red_model,
+                        "duration_ms": (time.time() - red_team_started_at) * 1000,
+                        "item_count": 0,
+                        "details": {"error": str(rt_exc)},
+                    }
+            else:
+                stage_metrics["red_team"] = {
+                    "status": "skipped",
+                    "model_name": "",
+                    "duration_ms": 0.0,
+                    "item_count": 0,
+                    "details": {"reason": "disabled in config"},
+                }
 
             # ── Build the AnalysisResponse (needed before persistence/backtest) ──
             # Map sentiment result keys to SentimentScore field names
@@ -353,6 +485,8 @@ class PipelineService:
                 market_validation=market_validation,
                 symbols=self.symbols,
                 prompt_overrides=prompt_overrides,
+                web_context_by_symbol=web_context_by_symbol,
+                web_items_by_symbol=web_items_by_symbol,
             )
             response = AnalysisResponse(
                 request_id=self.request_id,
@@ -361,6 +495,9 @@ class PipelineService:
                 posts_scraped=len(posts),
                 sentiment_scores=sentiment_scores,
                 trading_signal=consensus_signal,
+                blue_team_signal=blue_team_signal,
+                red_team_review=red_team_review,
+                red_team_debug=red_team_debug,
                 stage_metrics=stage_metrics,
                 market_validation=market_validation,
                 model_inputs=model_inputs,
@@ -368,12 +505,20 @@ class PipelineService:
 
             # ── Stage 5: Backtest ────────────────────────────────────────────
             backtest_started_at = time.time()
-            bt_results = await self._backtest.run_backtest(
-                symbols=self.symbols,
-                sentiment_results=sentiment_results,
-                lookback_days=getattr(request, "lookback_days", 14) or 14,
-                risk_profile=str(getattr(config, "risk_profile", None) or "standard"),
-            )
+            from database.engine import DecisionLogSessionLocal as _DLS
+
+            _bt_dl = _DLS()
+            try:
+                bt_results = await self._backtest.run_backtest(
+                    symbols=self.symbols,
+                    sentiment_results=sentiment_results,
+                    lookback_days=getattr(request, "lookback_days", 14) or 14,
+                    risk_profile=str(getattr(config, "risk_profile", None) or "standard"),
+                    db=db,
+                    dl_db=_bt_dl,
+                )
+            finally:
+                _bt_dl.close()
             # Convert raw dict to Pydantic model so downstream consumers
             # (e.g. PersistenceService._save_analysis_result) can access
             # attributes like .total_return instead of ["total_return"]
@@ -403,6 +548,7 @@ class PipelineService:
                     extraction_model=str(getattr(config, "extraction_model", "") or "").strip() or "",
                     reasoning_model=str(getattr(config, "reasoning_model", "") or "").strip() or "",
                     risk_profile=str(getattr(config, "risk_profile", None) or "moderate"),
+                    trigger_source=trigger_source,
                 )
             else:
                 # Keep previous signal when materiality gate blocks
@@ -450,29 +596,45 @@ class PipelineService:
                         )
                     except Exception:
                         _entry_threshold_used = None
+                    _reviews_by_sym = {
+                        str(r.symbol or "").upper(): r
+                        for r in (getattr(red_team_review, "symbol_reviews", None) or [])
+                    }
                     for sym, result in (sentiment_results or {}).items():
+                        _raw = raw_sentiment_results.get(sym) or result
                         raw_scores = {
-                            "bluster": result.get("bluster_score"),
-                            "policy": result.get("policy_score"),
-                            "confidence": result.get("confidence"),
-                            "directional": result.get("directional_score"),
+                            "bluster": _raw.get("bluster_score"),
+                            "policy": _raw.get("policy_score"),
+                            "confidence": _raw.get("confidence"),
+                            "directional": _raw.get("directional_score"),
                         }
                         # Bug fix: decay is applied to the runtime signal but was
                         # never reflected in the log. Compute + record the true
                         # blended scores and factors (was: raw_scores passed as
                         # blended_scores with decay_info=None).
-                        _decay = self._compute_decay_metrics(sym)
+                        _decay = self._compute_decay_metrics(sym, age_hours=signal_age_hours)
                         _df = _decay.get("decay_factor") or 1.0
                         _hf = _decay.get("hold_decay_factor") or _df
                         blended_scores = {
-                            "bluster": raw_scores["bluster"],
-                            "policy": raw_scores["policy"],
-                            "confidence": raw_scores["confidence"],
+                            "bluster": result.get("bluster_score"),
+                            "policy": result.get("policy_score"),
+                            "confidence": result.get("confidence"),
                             "directional": (
-                                raw_scores["directional"] * _df
-                                if raw_scores.get("directional") is not None else None
+                                result["directional_score"] * _df
+                                if result.get("directional_score") is not None else None
                             ),
                         }
+                        _review = _reviews_by_sym.get(str(sym).upper())
+                        _red_info = None
+                        _red_out = None
+                        if _review is not None:
+                            _blue_action = str(_review.current_recommendation or "").upper()
+                            _red_info = {
+                                "disagreed": bool(_blue_action and _review.adjusted_signal != _blue_action),
+                                "confidence_delta": float(_review.adjusted_confidence or 0.0),
+                                "resolved_to": _review.adjusted_signal,
+                            }
+                            _red_out = _review.model_dump(mode="json")
                         signal_dict = consensus_signal.model_dump(mode="json") if consensus_signal else {}
                         parsed_payload = result.get("parsed_payload") or {}
                         dl.log_symbol_scores(
@@ -483,6 +645,8 @@ class PipelineService:
                             raw_scores=raw_scores,
                             decay_info=_decay,
                             blended_scores=blended_scores,
+                            red_team_output=_red_out,
+                            red_team_info=_red_info,
                             final_signal={
                                 "type": signal_dict.get("signal_type"),
                                 "conviction": signal_dict.get("conviction_level"),
@@ -537,7 +701,7 @@ class PipelineService:
 
     # ── Helpers (private) ───────────────────────────────────────────────
 
-    def _compute_decay_metrics(self, symbol: str) -> dict:
+    def _compute_decay_metrics(self, symbol: str, age_hours: Optional[float] = None) -> dict:
         """Compute the decay half-lives + factor + hold factor for a symbol.
 
         Mirrors SignalService._compute_decay_factor / _compute_hold_decay_factor
@@ -548,8 +712,13 @@ class PipelineService:
         """
         decay_cfg = self._L.get("signal_decay") or {}
         enabled = decay_cfg.get("enabled", True)
-        age_hours = 0.0
+        if age_hours is not None:
+            age_hours = max(0.0, float(age_hours))
+        else:
+            age_hours = 0.0
         try:
+            if age_hours:
+                raise StopIteration  # caller supplied the age
             prev = self._hysteresis.latest_previous_analysis_state(self._db)
             _prev_analysis = (prev or {}).get("analysis")
             _prev_ts = getattr(_prev_analysis, "timestamp", None) if _prev_analysis else None
@@ -557,6 +726,8 @@ class PipelineService:
                 if _prev_ts.tzinfo is None:
                     _prev_ts = _prev_ts.replace(tzinfo=timezone.utc)
                 age_hours = (datetime.now(timezone.utc) - _prev_ts).total_seconds() / 3600.0
+        except StopIteration:
+            pass
         except Exception:
             age_hours = 0.0
 
@@ -583,6 +754,50 @@ class PipelineService:
             "hold_decay_factor": hold_f if enabled else None,
             "age_hours": age_hours,
         }
+
+    def _apply_rolling_sentiment(
+        self, db: Session, sentiment_results: Dict[str, Dict[str, Any]]
+    ) -> Dict[str, Dict[str, Any]]:
+        """Blend current per-symbol scores with recent runs (time-decayed).
+
+        Symbols the model classified as UNRELATED are left untouched so history
+        cannot manufacture a signal for a symbol with no matching news.
+        """
+        try:
+            cfg = self._L.get("rolling_sentiment") or {}
+            if cfg.get("enabled", True) is False:
+                return sentiment_results
+            history = load_recent_scores(db, self.symbols, max_age_hours=float(cfg.get("max_age_hours", 2.0)))
+            if not history:
+                return sentiment_results
+            current: Dict[str, Dict[str, Any]] = {}
+            for sym, res in sentiment_results.items():
+                if str(res.get("exposure_type", "")).upper() == "UNRELATED":
+                    continue
+                current[sym] = {
+                    "market_bluster": res.get("bluster_score", 0.0),
+                    "policy_change": res.get("policy_score", 0.0),
+                    "confidence": res.get("confidence", 0.0),
+                    "directional_score": res.get("directional_score", 0.0),
+                }
+            if not current:
+                return sentiment_results
+            blended = blend_with_history(
+                current, history, half_life_hours=float(cfg.get("half_life_hours", 0.33)),
+            )
+            out = {k: dict(v) for k, v in sentiment_results.items()}
+            for sym in current:
+                b = blended.get(sym)
+                if not b:
+                    continue
+                out[sym]["bluster_score"] = b["market_bluster"]
+                out[sym]["policy_score"] = b["policy_change"]
+                out[sym]["confidence"] = b["confidence"]
+                out[sym]["directional_score"] = b["directional_score"]
+            return out
+        except Exception as exc:
+            print(f"[pipeline] rolling sentiment blend failed (non-fatal): {exc}")
+            return sentiment_results
 
     def _get_default_symbols(self) -> List[str]:
         """Return the default symbol list when no symbols are explicitly provided."""

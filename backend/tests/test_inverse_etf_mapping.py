@@ -41,16 +41,21 @@ class TestInverseETFMapping:
     def test_inverse_etf_map_values_are_valid_tickers(self):
         """All mapped values should be valid ticker symbols."""
         from services.alpaca_broker import INVERSE_ETF_MAP
-        valid_etfs = {"PSQ", "SQQQ", "SPXS", "BITI", "RWM", "SOXS", "FAZ", "DXD"}
+        valid_etfs = {"PSQ", "SQQQ", "SPXS", "BITI", "RWM", "SOXS", "SEF", "DXD", "TSLS", "NVDS"}
         for underlying, etf in INVERSE_ETF_MAP.items():
             assert etf.isalpha() and len(etf) <= 5, f"Invalid ETF ticker: {etf}"
+            assert etf in valid_etfs, f"Unexpected inverse ETF target {etf} for {underlying}"
 
     def test_no_duplicate_inverse_etf_targets(self):
-        """Multiple underlying tickers may map to the same inverse ETF (intentional)."""
+        """Crypto proxies may share BITI; cross-index mismatches are removed."""
         from services.alpaca_broker import INVERSE_ETF_MAP
-        # NVDA and AMD both map to PSQ — this is intentional
-        # Just verify the map is a valid dict
         assert isinstance(INVERSE_ETF_MAP, dict)
+        assert INVERSE_ETF_MAP["QQQ"] == "PSQ"
+        assert INVERSE_ETF_MAP["XLF"] == "SEF"
+        assert INVERSE_ETF_MAP["DIA"] == "DXD"
+        assert "XLE" not in INVERSE_ETF_MAP
+        assert "AAPL" not in INVERSE_ETF_MAP
+        assert "AMD" not in INVERSE_ETF_MAP
 
     def test_direct_short_signal_with_no_short_selling_gets_mapped(self):
         """
@@ -66,7 +71,7 @@ class TestInverseETFMapping:
         underlying = str(trade.underlying).upper()
         assert underlying in INVERSE_ETF_MAP
         inverse_etf = INVERSE_ETF_MAP[underlying]
-        assert inverse_etf == "PSQ"
+        assert inverse_etf == "NVDS"
 
     def test_direct_short_signal_spy_gets_mapped(self):
         """SPY SHORT should map to SPXS."""
@@ -82,7 +87,7 @@ class TestInverseETFMapping:
         assert inverse_etf == "SPXS"
 
     def test_direct_short_signal_tsla_gets_mapped(self):
-        """TSLA SHORT should map to SQQQ."""
+        """TSLA SHORT should map to TSLS."""
         from services.alpaca_broker import INVERSE_ETF_MAP
         trade = MockPaperTrade(
             underlying="TSLA",
@@ -92,7 +97,7 @@ class TestInverseETFMapping:
         underlying = str(trade.underlying).upper()
         assert underlying in INVERSE_ETF_MAP
         inverse_etf = INVERSE_ETF_MAP[underlying]
-        assert inverse_etf == "SQQQ"
+        assert inverse_etf == "TSLS"
 
     def test_direct_short_signal_coin_gets_mapped(self):
         """COIN SHORT should map to BITI."""
@@ -134,7 +139,7 @@ class TestInverseETFMapping:
         from services.alpaca_broker import _is_direct_short
         trade = MockPaperTrade(
             underlying="NVDA",
-            execution_ticker="PSQ",
+            execution_ticker="NVDS",
             signal_type="SHORT",
         )
         assert _is_direct_short(trade) is False
@@ -171,8 +176,26 @@ class TestInverseETFMapping:
             execution_ticker="NVDA",
             signal_type="SHORT",
         )
-        # Should be True because NVDA is tracked and PSQ is in inverse ETF map
+        # Should be True because NVDA is tracked and NVDS is in inverse ETF map
         assert _is_live_symbol_configured(config, trade) is True
+
+    def test_build_ticker_bucket_map_includes_aligned_hedges(self):
+        """build_ticker_bucket_map should map aligned inverse ETFs to true families."""
+        from services.trading_instruments import build_ticker_bucket_map
+        bucket_map = build_ticker_bucket_map()
+        assert bucket_map["PSQ"] == ("QQQ", "bear")
+        assert bucket_map["SEF"] == ("XLF", "bear")
+        assert bucket_map["DXD"] == ("DIA", "bear")
+        assert bucket_map["SOXS"] == ("SOXX", "bear")
+        assert bucket_map["TSLS"] == ("TSLA", "bear")
+        assert bucket_map["NVDS"] == ("NVDA", "bear")
+        # 1x base tickers must never be overwritten to "bear"
+        assert bucket_map["QQQ"] == ("QQQ", "bull")
+        assert bucket_map["SPY"] == ("SPY", "bull")
+        assert bucket_map["USO"] == ("USO", "bull")
+        assert bucket_map["IBIT"] == ("BITO", "bull")
+        assert bucket_map["BITU"] == ("BITO", "bull")
+        assert bucket_map["BITI"] == ("BITO", "bear")
 
 
 class TestInverseETFMappingIntegration:
@@ -182,7 +205,7 @@ class TestInverseETFMappingIntegration:
     @patch("services.alpaca_broker._get_live_symbol_position")
     def test_short_signal_with_inverse_etf_maps_correctly(self, mock_live_pos, mock_get_broker):
         """
-        A SHORT signal for NVDA with allow_short=False should map to PSQ.
+        A SHORT signal for NVDA with allow_short=False should map to NVDS.
         """
         from services.alpaca_broker import INVERSE_ETF_MAP
         mock_broker = MagicMock()
@@ -219,13 +242,13 @@ class TestInverseETFMappingIntegration:
         from services.alpaca_broker import maybe_execute_alpaca_order
         maybe_execute_alpaca_order(mock_db, trade, "open", config)
 
-        # place_order should have been called with PSQ, not NVDA
+        # place_order should have been called with NVDS, not NVDA
         call_args = mock_broker.place_order.call_args
         if call_args:
             symbol_arg = call_args[1].get("symbol") or call_args[0][0]
             side_arg = call_args[1].get("side") or call_args[0][1]
             # The inverse ETF should be used
-            expected_etf = INVERSE_ETF_MAP.get("NVDA", "PSQ")
+            expected_etf = INVERSE_ETF_MAP.get("NVDA", "NVDS")
             assert symbol_arg == expected_etf, f"Expected {expected_etf}, got {symbol_arg}"
             assert side_arg == "buy", f"Expected 'buy' side for inverse ETF, got {side_arg}"
 

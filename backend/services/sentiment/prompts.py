@@ -5,6 +5,7 @@ and for the two-stage entity-extraction → reasoning pipeline.
 """
 
 import re
+from typing import Any
 
 # ============================================================================
 # STAGE 1: THEMATIC & ENTITY MAPPING
@@ -88,6 +89,67 @@ def expand_proxy_terms_for_matching(terms: list[str]) -> list[str]:
                 expanded.add(normalized[: -len(plural)] + singular)
 
     return sorted(expanded)
+
+
+def term_matches_blob(term: str, blob: str) -> bool:
+    """Match a normalized proxy term against a normalized text blob.
+
+    Short single-word tokens (len <= 4, e.g. 'ai', 'oil', 'fed', 'btc', 'eth',
+    'now', 'meta') require word-boundary matching so 'ai' does not match 'said'
+    or 'oil' match 'turmoil'. Longer words and multi-word phrases preserve
+    substring matching.
+    """
+    normalized_term = str(term or "").strip()
+    if not normalized_term or not blob:
+        return False
+    if " " not in normalized_term and len(normalized_term) <= 4:
+        return bool(re.search(rf"\b{re.escape(normalized_term)}\b", blob))
+    return normalized_term in blob
+
+
+def matches_proxy_terms(blob: str, terms: list[str]) -> bool:
+    """Return True if any normalized proxy term matches the normalized text blob."""
+    if not blob or not terms:
+        return False
+    return any(term_matches_blob(term, blob) for term in terms)
+
+
+def matched_proxy_terms(blob: str, terms: list[str]) -> list[str]:
+    """Return all normalized proxy terms that match the normalized text blob."""
+    if not blob or not terms:
+        return []
+    return [term for term in terms if term_matches_blob(term, blob)]
+
+
+INDEX_ETF_SYMBOLS: frozenset[str] = frozenset({"SPY", "QQQ", "IWM", "DIA"})
+
+
+def post_has_explicit_non_macro_flag(post: Any) -> bool:
+    """Return True when a post explicitly opts out of macro/policy classification."""
+    for neg_key in ("is_macro", "macro_policy", "is_macro_policy"):
+        val = post.get(neg_key) if isinstance(post, dict) else getattr(post, neg_key, None)
+        if val is False:
+            return True
+    return False
+
+
+def post_matches_symbol_proxy_terms(
+    post: Any,
+    blob: str,
+    symbol: str,
+    expanded_terms: list[str],
+) -> bool:
+    """Match a post against a symbol's expanded proxy terms.
+
+    When an article explicitly sets is_macro=False / macro_policy=False /
+    is_macro_policy=False, macro/sector proxy keywords do not route it onto
+    index ETFs (SPY, QQQ, IWM, DIA) unless the article explicitly mentions
+    the index ETF ticker itself (e.g. 'SPY', 'QQQ').
+    """
+    sym_upper = str(symbol or "").strip().upper()
+    if sym_upper in INDEX_ETF_SYMBOLS and post_has_explicit_non_macro_flag(post):
+        return term_matches_blob(sym_upper.lower(), blob)
+    return matches_proxy_terms(blob, expanded_terms)
 
 # NOTE: STAGE1_EXTRACTION_PROMPT is legacy — the main pipeline uses pure keyword
 # matching in extract_relevant_articles() and never calls the LLM with this prompt.
@@ -553,7 +615,7 @@ SYMBOL_SPECIALIST_LEAN_HEADER = """You are a thorough financial news analyst per
 Your only job: read the news below, then fill in the JSON schema.
 Python computes all scores from your extracted facts. Do NOT invent numbers.
 
-IMPORTANT CONTEXT: This article reached you because Stage 1 keyword filtering confirmed it contains terms relevant to {symbol}. It is NOT random noise — your job is to classify HOW it connects, not WHETHER it connects.
+IMPORTANT CONTEXT: Stage 1 keyword matching is only a coarse pre-filter — NOT proof that an article moves {symbol}. Your job is to decide WHETHER it genuinely connects to {symbol} and HOW.
 
 {symbol} price: ${active_symbol_price}{source_count_block}{validation_block}{web_block}{edgar_block}
 
@@ -562,11 +624,10 @@ Specialist focus — what drives {symbol}:
 
 Analysis stance:
 - This is a quantitative analysis tool, not financial advice. Make your best objective assessment.
-- The article passed topic filtering — at minimum classify it as BROAD exposure with an event_type matching the actual topic discussed.
-- Only use "noise" for event_type if the article is truly about sports, entertainment, or celebrity news.
-- Only use "UNRELATED" for exposure_type if the article has zero connection to any sector or market.
-- Prefer direct price mechanisms and official actions over narrative, but do not default to "no connection" when a clear topic match exists.
-- If timing is unclear or the channel is second-order, use BROAD exposure and neutral direction rather than UNRELATED.
+- Be skeptical of weak or coincidental keyword matches: if an article discusses a different company, another sector, or generic chatter without a credible price mechanism for {symbol}, set "exposure_type": "UNRELATED", "relevant": false, and "event_type": "noise".
+- Use "noise" for event_type whenever articles lack market-moving policy, macro, or fundamental catalysts (including off-topic, entertainment, sports, or trivial chatter).
+- Use "BROAD" only for genuine macro/market-wide events that affect risk assets broadly, and "DIRECT" / "INDIRECT" only when there is a specific causal chain to {symbol}.
+- Prioritize [FRESH / NEW] articles highest; treat [PRIOR] and [STALE] articles as background context only unless corroborated by fresh developments.
 
 {proxy_block}"""
 
@@ -685,6 +746,9 @@ Return ONLY this JSON — nothing else:
     }}
   }},
   "source_count": integer,
+  "bullish_count": integer,
+  "bearish_count": integer,
+  "neutral_count": integer,
   "trading_type": "SCALP" | "SWING" | "POSITION" | "VOLATILE_EVENT"
 }}
 
@@ -698,9 +762,12 @@ Definitions:
   INDIRECT = the asset is meaningfully affected through a sector or second-order channel
   BROAD = the asset is only affected through general market sentiment or macro spillover
   UNRELATED = no credible transmission path for this symbol
-- source_count: copy the article count stated in the prompt header exactly. Do not estimate.
+- source_count: copy the unique fresh (<2h) source count stated in the prompt header exactly (0 if none). Do not count syndicated reprints separately or estimate.
+- bullish_count: number of distinct relevant story clusters/articles in the text with a bullish catalyst for {symbol} (0 if unrelated).
+- bearish_count: number of distinct relevant story clusters/articles in the text with a bearish catalyst for {symbol} (0 if unrelated).
+- neutral_count: number of distinct story clusters/articles in the text that are neutral, mixed, or lack a clear directional impact on {symbol}.
 - relevant: true only if this news has a plausible direct price mechanism for {symbol}. Unrelated-sector news with no transmission path should be false.
-- direction: "bullish" if the news has a specific, direct positive price mechanism for {symbol} (e.g. supply cut → price rise, rate cut → multiple expansion); "bearish" if it has a specific, direct negative mechanism; "neutral" if the connection is vague, macro-level only, the impact direction is unclear, or the news is not directly relevant to {symbol}. Default to "neutral" — only choose "bullish" or "bearish" when the causal chain from the headline to {symbol}'s price is explicit and direct.
+- direction: "bullish" if the news has a specific, direct positive price mechanism for {symbol} (e.g. supply cut → price rise, rate cut → multiple expansion); "bearish" if it has a specific, direct negative mechanism; "neutral" if the connection is vague, macro-level only, articles conflict without a clear consensus, or the news is not directly relevant to {symbol}. Default to "neutral" — only choose "bullish" or "bearish" when the causal chain from the headline to {symbol}'s price is explicit and direct.
 - mechanism: one sentence on WHY this moves {symbol}'s price. If not relevant write "No direct price mechanism."
 
 Extraction rules:
@@ -795,6 +862,7 @@ def format_symbol_specialist_context_prompt(
     qqq_price: float = 0.0,
     spy_price: float = 0.0,
     recent_sentiment: str = "",
+    cluster_summary: str = "",
 ) -> str:
     """Build a lean, single-symbol specialist prompt.
 
@@ -811,7 +879,13 @@ def format_symbol_specialist_context_prompt(
     web_block = f"\n\nWeb research context:\n{web_research_context}" if web_research_context else ""
     edgar_block = f"\n\nRecent SEC filing summaries:\n{edgar_filing_context}" if edgar_filing_context else ""
     proxy_block = f"\nProxy-term context:\n{proxy_context}\n" if proxy_context else ""
-    source_count_block = f" | {source_count} articles" if source_count > 0 else ""
+    if cluster_summary:
+        source_count_block = f" | {cluster_summary}"
+    elif source_count > 0:
+        plural = "s" if source_count != 1 else ""
+        source_count_block = f" | {source_count} unique fresh (<2h) source{plural}"
+    else:
+        source_count_block = " | 0 fresh (<2h) sources"
 
     header = SYMBOL_SPECIALIST_LEAN_HEADER.format(
         symbol=symbol,

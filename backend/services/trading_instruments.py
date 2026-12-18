@@ -37,16 +37,21 @@ INSTRUMENT_SPECS: Dict[str, Dict[str, Any]] = {
 
 
 # Sector/stock hedge ETFs (see alpaca_broker.INVERSE_ETF_MAP) that don't appear
-# in INSTRUMENT_SPECS but still express a directional bet on an index family.
-# Maps execution ticker -> (family underlying, "bull"/"bear") so conflict
-# detection recognizes e.g. PSQ (short Nasdaq-100) as opposing TQQQ (long
-# Nasdaq-100), even though PSQ gets opened against a stock's `underlying`
-# (e.g. NVDA) rather than QQQ. SQQQ and SPXS are already covered via
-# INSTRUMENT_SPECS bear buckets above and are intentionally omitted here.
+# in INSTRUMENT_SPECS but still express a directional bet on an index, sector,
+# or single-stock family. Maps execution ticker -> (family underlying, "bull"/"bear")
+# so conflict detection recognizes e.g. PSQ (short Nasdaq-100) as opposing TQQQ
+# (long Nasdaq-100) or TSLS (short TSLA) as opposing a live TSLA long.
+# SQQQ and SPXS are already covered via INSTRUMENT_SPECS bear buckets above and
+# are intentionally omitted here.
 HEDGE_ETF_FAMILY: Dict[str, tuple] = {
     "PSQ": ("QQQ", "bear"),
     "BITI": ("BITO", "bear"),
     "RWM": ("IWM", "bear"),
+    "SEF": ("XLF", "bear"),
+    "DXD": ("DIA", "bear"),
+    "SOXS": ("SOXX", "bear"),
+    "TSLS": ("TSLA", "bear"),
+    "NVDS": ("NVDA", "bear"),
 }
 
 
@@ -55,10 +60,14 @@ def build_ticker_bucket_map() -> Dict[str, tuple]:
     ETFs into a single execution_ticker -> (family_underlying, bucket) map."""
     bucket_map: Dict[str, tuple] = {}
     for underlying, spec in INSTRUMENT_SPECS.items():
-        for tickers in spec.get("bull", {}).values():
-            bucket_map[str(tickers).upper()] = (underlying.upper(), "bull")
-        for tickers in spec.get("bear", {}).values():
-            bucket_map[str(tickers).upper()] = (underlying.upper(), "bear")
+        u = underlying.upper()
+        for ticker in spec.get("bull", {}).values():
+            bucket_map[str(ticker).upper()] = (u, "bull")
+        for ticker in spec.get("bear", {}).values():
+            key = str(ticker).upper()
+            if key in bucket_map and bucket_map[key][1] == "bull":
+                continue  # Never let 1x base ticker under "bear" overwrite "bull"
+            bucket_map[key] = (u, "bear")
     for ticker, (family, direction) in HEDGE_ETF_FAMILY.items():
         bucket_map.setdefault(ticker.upper(), (family.upper(), direction))
     return bucket_map

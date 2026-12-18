@@ -64,6 +64,7 @@ class PersistenceService:
         sentiment_results: Optional[Dict[str, Any]] = None,
         per_symbol_counts: Optional[Dict[str, int]] = None,
         price_context: Optional[Dict[str, Any]] = None,
+        trigger_source: str = "api",
     ) -> None:
         """Save the full analysis result and trigger downstream hooks."""
         counts = per_symbol_counts or (
@@ -86,6 +87,7 @@ class PersistenceService:
             sentiment_results=sentiment_results,
             per_symbol_counts=counts,
             price_context=price_context,
+            trigger_source=trigger_source,
         )
 
     def load_saved_analysis_response(self, analysis: AnalysisResult) -> Optional[Dict[str, Any]]:
@@ -267,6 +269,7 @@ class PersistenceService:
         sentiment_results: Optional[Dict[str, Any]],
         per_symbol_counts: Dict[str, int],
         price_context: Optional[Dict[str, Any]] = None,
+        trigger_source: str = "api",
     ) -> None:
         try:
             frozen_snapshot = dataset_snapshot or self._build_dataset_snapshot(
@@ -403,6 +406,7 @@ class PersistenceService:
 
                 # Build paper trading entries from final recommendations
                 covered_syms: set = set()
+                _save_now = datetime.now(timezone.utc)
                 # Market regime classified once per save (QQQ/SPY indicators).
                 try:
                     _market_regime = market_regime_from_price_context(price_context)
@@ -437,6 +441,34 @@ class PersistenceService:
                         except (TypeError, ValueError):
                             _atr_pct = 0.0
 
+                    _exec_ticker = str(rec.get("symbol", underlying) or underlying).upper()
+                    _exec_atr_pct = None
+                    if price_context:
+                        _exec_ind = (price_context.get(f"technical_indicators_{_exec_ticker.lower()}") or {})
+                        try:
+                            _val = float(_exec_ind.get("atr_14_pct") or 0.0)
+                            if _val > 0:
+                                _exec_atr_pct = _val
+                        except (TypeError, ValueError):
+                            pass
+                    if _exec_atr_pct is None and quotes_by_symbol:
+                        _exec_ind = ((quotes_by_symbol.get(_exec_ticker) or {}).get("technical_indicators") or {})
+                        try:
+                            _val = float(_exec_ind.get("atr_14_pct") or 0.0)
+                            if _val > 0:
+                                _exec_atr_pct = _val
+                        except (TypeError, ValueError):
+                            pass
+
+                    _has_fresh_news = self._symbol_has_fresh_news(
+                        db=db,
+                        underlying=underlying,
+                        posts=posts,
+                        sentiment_results=sentiment_results,
+                        config=config,
+                        now=_save_now,
+                    )
+
                     # Market regime (choppy/trending/unknown) from the primary
                     # market symbols — paper_trading uses it for the 3x
                     # overnight de-risk gate. Computed once per save call.
@@ -448,12 +480,20 @@ class PersistenceService:
                     # Never raises; missing decision-log history degrades to
                     # ic_score=None / ic_strong=False (fail-closed on derisk).
                     _ic_score, _ic_strong = None, False
+                    _quarantine: Dict[str, Any] = {"quarantined": False, "quarantine_reason": ""}
                     try:
                         _dl = DecisionLogSessionLocal()
                         try:
                             _ic_pkg = fetch_sizing_ic(_dl, db, underlying)
                             _ic_score = _ic_pkg.get("ic_score")
                             _ic_strong = bool(_ic_pkg.get("ic_strong"))
+                            _quarantine = {
+                                "quarantined": bool(_ic_pkg.get("quarantined")),
+                                "quarantine_reason": str(_ic_pkg.get("quarantine_reason") or ""),
+                                "sample_count": _ic_pkg.get("sample_count"),
+                                "ic_score": _ic_score,
+                                "profit_factor": _ic_pkg.get("profit_factor"),
+                            }
                         finally:
                             _dl.close()
                     except Exception:
@@ -461,17 +501,30 @@ class PersistenceService:
 
                     recs_for_paper.append({
                         "underlying": underlying,
-                        "execution_ticker": str(rec.get("symbol", underlying) or underlying).upper(),
+                        "execution_ticker": _exec_ticker,
                         "signal_type": signal_type,
                         "leverage": str(rec.get("leverage", "1x") or "1x"),
                         "conviction_level": _conviction,
                         "trading_type": _trade_type,
                         "holding_minutes": _hold_mins,
                         "atr_pct": _atr_pct,
+                        "execution_atr_pct": _exec_atr_pct,
+                        "has_fresh_news": _has_fresh_news,
+                        # News timing for the price-extension gate / fast-lane confirmation.
+                        "earliest_unpublished_article_ts": (
+                            ((sentiment_results or {}).get(underlying) or {}).get("earliest_unpublished_article_ts")
+                            or (((sentiment_results or {}).get(underlying) or {}).get("parsed_payload") or {}).get(
+                                "earliest_unpublished_article_ts"
+                            )
+                        ),
+                        "is_fast_lane": str(trigger_source or "") == "fast_lane",
                         "size_pct": str(rec.get("size_pct", "100.0") or "100.0"),
                         "regime": _regime,
                         "ic_score": _ic_score,
                         "ic_strong": _ic_strong,
+                        "quarantined": _quarantine["quarantined"],
+                        "quarantine_reason": _quarantine["quarantine_reason"],
+                        "quarantine_info": _quarantine,
                     })
 
                 # Add HOLD entries for any analyzed symbols that didn't get a final
@@ -623,3 +676,88 @@ class PersistenceService:
                     count += 1
             counts[sym_upper] = count
         return counts
+
+    @staticmethod
+    def _coerce_utc_dt(value: Any) -> Optional[datetime]:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            try:
+                value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+        if not isinstance(value, datetime):
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    def _symbol_has_fresh_news(
+        self,
+        db: Session,
+        underlying: str,
+        posts: Optional[List[Any]],
+        sentiment_results: Optional[Dict[str, Any]],
+        config: Any,
+        now: datetime,
+    ) -> bool:
+        """Return True iff incremental fresh (<=2h) news exists for `underlying`
+        after any currently open PaperTrade's entry timestamp."""
+        sym = str(underlying or "").upper().strip()
+        if not sym:
+            return False
+
+        sym_res = (sentiment_results or {}).get(sym) or {}
+        if "has_fresh_news" in sym_res and sym_res.get("has_fresh_news") is False:
+            return False
+
+        open_pos = (
+            db.query(PaperTrade)
+            .filter(PaperTrade.underlying == sym, PaperTrade.exited_at.is_(None))
+            .order_by(PaperTrade.entered_at.desc())
+            .first()
+        )
+        entered_at = self._coerce_utc_dt(getattr(open_pos, "entered_at", None)) if open_pos else None
+        cutoff = self._coerce_utc_dt(now) - timedelta(hours=2)
+
+        if posts:
+            from config.market_constants import SYMBOL_RELEVANCE_TERMS
+            from services.sentiment.prompts import (
+                expand_proxy_terms_for_matching,
+                matches_proxy_terms,
+                normalize_text_for_matching,
+            )
+
+            terms_raw: List[str] = []
+            terms_raw.extend(SYMBOL_RELEVANCE_TERMS.get(sym) or [])
+            proxy_map = getattr(config, "symbol_proxy_terms", None) or {}
+            if isinstance(proxy_map, dict):
+                terms_raw.extend(proxy_map.get(sym) or [])
+            alias_map = getattr(config, "symbol_company_aliases", None) or {}
+            if isinstance(alias_map, dict):
+                terms_raw.extend(alias_map.get(sym) or [])
+            if not terms_raw:
+                terms_raw = [sym.lower()]
+            terms_list = expand_proxy_terms_for_matching(terms_raw)
+
+            for post in posts:
+                text = normalize_text_for_matching(" ".join([
+                    str(getattr(post, "title", "") or ""),
+                    str(getattr(post, "summary", "") or ""),
+                    str(getattr(post, "content", "") or ""),
+                    str(getattr(post, "description", "") or ""),
+                ]))
+                if not matches_proxy_terms(text, terms_list):
+                    continue
+                ts = self._coerce_utc_dt(
+                    getattr(post, "published_date", None)
+                    or getattr(post, "published_at", None)
+                    or getattr(post, "discovered_at", None)
+                )
+                if ts is None:
+                    continue
+                if ts >= cutoff and (entered_at is None or ts > entered_at):
+                    return True
+            return False
+
+        return bool(sym_res.get("has_fresh_news", False))
