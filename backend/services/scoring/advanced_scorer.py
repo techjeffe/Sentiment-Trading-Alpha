@@ -101,9 +101,25 @@ def default_score(agg: AggregatedSignal,
             staleness_adj = -8
         elif agg.median_signal_age_hrs > 6:
             staleness_adj = -4
-    
+
+    # Insider buy size tier bonus — larger open-market purchases add points on
+    # top of the catalyst base, so a $6M insider buy outranks a $150k one.
+    # Applied here (not in a caller) so discovery, the trade-list composite,
+    # and the heuristic fallback all agree. Tiers: >$100k → +2, >$500k → +5,
+    # >$1M → +7, >$5M → +10 (largest single purchase wins).
+    insider_bonus = 0
+    if has_insider:
+        max_purchase = max(
+            (s.purchase_value or 0) for s in agg.signals if s.source == "SEC_INSIDER"
+        )
+        for threshold, bonus in [(5_000_000, 10), (1_000_000, 7), (500_000, 5), (100_000, 2)]:
+            if max_purchase > threshold:
+                insider_bonus = bonus
+                break
+
     # Calculate raw score
-    raw = base + engagement + velocity_boost + novelty_adj + staleness_adj + comment_adj + rising_adj
+    raw = (base + engagement + velocity_boost + novelty_adj + staleness_adj
+           + comment_adj + rising_adj + insider_bonus)
     raw_score = max(0, min(100, round(raw)))
     
     # Apply social-only cap
@@ -123,6 +139,8 @@ def default_score(agg: AggregatedSignal,
         reasoning += " - catalyst source detected"
     else:
         reasoning += " - social-only, low confidence"
+    if insider_bonus:
+        reasoning += f" - insider size bonus +{insider_bonus} pts"
     
     return AiScoreResult(
         symbol=agg.symbol,

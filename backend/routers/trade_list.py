@@ -8,6 +8,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Body
 from pydantic import BaseModel
 from datetime import datetime
+import asyncio
 import json
 import sys
 from pathlib import Path
@@ -18,7 +19,7 @@ sys.path.insert(0, str(backend_dir))
 
 from security import require_admin_token
 from database.engine import SessionLocal
-from database.models import TradingOpportunity, ScrapedArticle, SecFiling, InsiderSignal
+from database.models import TradingOpportunity, ScrapedArticle, SecFiling, InsiderSignal, PriceHistory
 
 router = APIRouter(prefix="/trade-list", tags=["trade-list"], dependencies=[Depends(require_admin_token)])
 
@@ -115,6 +116,7 @@ class TradingOpportunityResponse(BaseModel):
     """Response model for trading opportunities."""
     id: int
     symbol: str
+    company_name: Optional[str] = None
     score: int
     sentiment: str
     reasoning: str
@@ -123,7 +125,9 @@ class TradingOpportunityResponse(BaseModel):
     is_pump_and_dump: bool
     flags: List[str]
     sources: List[str]
+    max_insider_value: Optional[float] = None
     added_at: datetime
+    analyzed_at: Optional[datetime] = None
     status: str
     notes: Optional[str] = None
     
@@ -205,9 +209,46 @@ async def get_trade_list(
             TradingOpportunity.score.desc(),
             TradingOpportunity.added_at.desc()
         ).limit(limit)
-        
-        return query.all()
-        
+
+        opportunities = query.all()
+
+        # Hydrate company names for rows that predate the column (or that
+        # discovery couldn't resolve). Insider signals are the dominant source
+        # for these opportunities, so check them first; yfinance is the fallback.
+        from services.ticker_info import get_company_name
+        yf_lookups = 0
+        for opp in opportunities:
+            if not opp.company_name:
+                insider = db.query(InsiderSignal).filter(
+                    InsiderSignal.symbol == opp.symbol
+                ).first()
+                if insider and insider.company_name:
+                    opp.company_name = insider.company_name
+                elif yf_lookups < 10:  # cap network lookups per page load
+                    yf_lookups += 1
+                    name = await asyncio.to_thread(get_company_name, opp.symbol)
+                    if name:  # never persist a failed lookup
+                        opp.company_name = name
+                db.add(opp)
+        db.commit()
+
+        # Surface the largest insider buy size so the card can show it and the
+        # size tier that drove the score. Computed on read — the column doesn't
+        # need to be persisted.
+        symbols = [o.symbol for o in opportunities if o.symbol]
+        max_insider_by_symbol: dict = {}
+        if symbols:
+            from sqlalchemy import func
+            rows = db.query(
+                InsiderSignal.symbol,
+                func.max(InsiderSignal.value),
+            ).filter(InsiderSignal.symbol.in_(symbols)).group_by(InsiderSignal.symbol).all()
+            max_insider_by_symbol = {sym: value for sym, value in rows if value is not None}
+        for opp in opportunities:
+            opp.max_insider_value = max_insider_by_symbol.get(opp.symbol)
+
+        return opportunities
+
     finally:
         db.close()
 
@@ -338,6 +379,313 @@ async def get_opportunity_sources(opportunity_id: int, db=None):
     finally:
         if own_session:
             db.close()
+
+
+@router.post("/analyze-all")
+async def analyze_all_opportunities():
+    """
+    Kick off background analysis of all watchlist + trading opportunities.
+
+    Returns immediately; each symbol is analyzed sequentially in the
+    background (the pipeline holds a global lock, so parallel runs aren't
+    possible). Cards update as each symbol completes.
+    """
+    db = SessionLocal()
+    try:
+        ids = [
+            o.id for o in db.query(TradingOpportunity).filter(
+                TradingOpportunity.status.in_(["watchlist", "trading"])
+            ).all()
+        ]
+    finally:
+        db.close()
+
+    if ids:
+        asyncio.create_task(analyze_opportunities_in_background(ids))
+    return {
+        "started": True,
+        "count": len(ids),
+        "note": "Analysis running in background — cards update as each symbol completes",
+    }
+
+
+async def analyze_opportunities_in_background(opportunity_ids: List[int]) -> None:
+    """Analyze opportunities sequentially in the background (own session each).
+
+    Shared by the /analyze-all endpoint and the auto-discovery scheduler so
+    newly found opportunities get analyzed without user action.
+    """
+    for opp_id in opportunity_ids:
+        db = SessionLocal()
+        try:
+            opportunity = db.query(TradingOpportunity).filter(
+                TradingOpportunity.id == opp_id
+            ).first()
+            if opportunity is None:
+                continue
+            result = await _analyze_opportunity(db, opportunity)
+            status = "ok" if result.get("ok") else "failed"
+            print(f"[trade-list] background analyze {opportunity.symbol}: {status}")
+        except Exception as e:
+            print(f"[trade-list] background analyze error for opp {opp_id}: {e}")
+        finally:
+            db.close()
+
+
+@router.post("/{opportunity_id}/analyze")
+async def analyze_opportunity(opportunity_id: int):
+    """
+    Pull fresh news for the opportunity's symbol and run the full backend
+    sentiment analysis pipeline on it (the same analysis a tracked symbol gets).
+
+    This can take a minute or two — the LLM stages run per symbol. The
+    resulting analyst writeup, sentiment, and confidence are stored back on
+    the opportunity so the trade list shows real reasoning, not the generic
+    heuristic text from discovery.
+    """
+    db = SessionLocal()
+    try:
+        opportunity = db.query(TradingOpportunity).filter(
+            TradingOpportunity.id == opportunity_id
+        ).first()
+
+        if not opportunity:
+            raise HTTPException(status_code=404, detail="Opportunity not found")
+
+        result = await _analyze_opportunity(db, opportunity)
+        if not result.get("ok"):
+            raise HTTPException(status_code=400, detail=result.get("error", "Analysis failed"))
+        return result
+
+    finally:
+        db.close()
+
+
+def _rebuild_composite_score(db, symbol: str, max_articles: int = 100) -> Optional[int]:
+    """Rebuild a 0-100 evidence-composite rating for one symbol.
+
+    Combines persisted SEC insider buys (the catalyst anchor) with the
+    external corroboration that survives in this system: news articles that
+    mention the symbol, SEC filings, and an on-market volume spike (latest
+    bar > 1.5x its 20-day average). All are scored through the same
+    aggregate_signals + default_score pipeline the discovery flow uses.
+    Ratings therefore stay per-symbol differentiated instead of being
+    replaced by the LLM sentiment confidence, which saturates (~0.86 for any
+    DIRECT-coverage symbol) and collapses every card to the same number.
+
+    Options flow and congressional trades have weights in the scorer but no
+    collectors or storage in this system, so they cannot be reconstructed
+    here — they are the known gap documented in the docstring.
+
+    Returns None when no evidence is recoverable for the symbol.
+    """
+    try:
+        from services.analysis.signal_aggregator import aggregate_signals
+        from services.data_ingestion.reddit_client import RawSignal
+        from services.scoring.advanced_scorer import default_score
+
+        signals = []
+        for insider in db.query(InsiderSignal).filter(InsiderSignal.symbol == symbol).all():
+            signals.append(RawSignal(
+                symbol=symbol,
+                source="SEC_INSIDER",
+                title="Insider Purchase",
+                purchase_value=insider.value,
+            ))
+
+        # SEC filings corroborate the catalyst — a form 4/8-K/earnings doc is
+        # hard evidence the name is moving for a reason, not just chatter.
+        # Capped at the 10 most recent so a long filing tail can't drown the
+        # score's source mix.
+        filings = db.query(SecFiling).filter(SecFiling.symbol == symbol).order_by(
+            SecFiling.filing_date.desc()
+        ).limit(10).all()
+        for filing in filings:
+            signals.append(RawSignal(
+                symbol=symbol,
+                source="SEC_FILING",
+                title=f"{filing.form_type or 'SEC'} filing",
+                body=(filing.llm_summary or "")[:300],
+            ))
+
+        # Volume spike: latest bar vs its 20-day average, mirroring the
+        # yfinance "ELEVATED" label (>1.5x). Free signal — the math already
+        # lives in the pipeline's price context; we just surface it as a
+        # scored source instead of leaving it as a prompt-only string.
+        price_rows = db.query(PriceHistory).filter(
+            PriceHistory.symbol == symbol
+        ).order_by(PriceHistory.date.desc()).limit(21).all()
+        price_rows = list(reversed(price_rows))
+        if len(price_rows) >= 21:
+            volumes = [r.volume for r in price_rows]
+            avg_vol_20 = sum(volumes[-21:-1]) / 20.0
+            if avg_vol_20 > 0 and volumes[-1] / avg_vol_20 > 1.5:
+                signals.append(RawSignal(
+                    symbol=symbol,
+                    source="VOLUME_SPIKE",
+                    title=f"Volume {volumes[-1] / avg_vol_20:.1f}x 20-day average",
+                ))
+
+        from services.data_ingestion.ticker_extractor import extract_tickers_from_article
+        news_seen: set = set()
+        for article in db.query(ScrapedArticle).order_by(
+            ScrapedArticle.discovered_at.desc()
+        ).limit(max_articles).all():
+            title = article.title or ""
+            content = article.full_content or article.summary or ""
+            if symbol in extract_tickers_from_article(title, content):
+                # One signal per distinct story — a headline syndicated across
+                # several feeds shouldn't inflate the corroboration count.
+                key = article.url or title[:80]
+                if key in news_seen:
+                    continue
+                news_seen.add(key)
+                signals.append(RawSignal(
+                    symbol=symbol,
+                    source="NEWS",
+                    title=title[:200],
+                    upvotes=1,
+                    post_age=24,
+                ))
+
+        if not signals:
+            return None
+        agg = aggregate_signals(signals)[0]
+        return default_score(agg).score
+    except Exception as exc:
+        print(f"[trade-list] composite score rebuild error for {symbol}: {exc}")
+        return None
+
+
+async def _analyze_opportunity(db, opportunity) -> dict:
+    """Pull news + run the full pipeline for one opportunity, persist results.
+
+    Returns a dict with ok/error so callers (single endpoint, background
+    analyze-all) can handle failures without aborting a batch.
+    """
+    symbol = (opportunity.symbol or "").upper().strip()
+    if not symbol:
+        return {"ok": False, "error": "Opportunity has no symbol"}
+
+    # 1. Pull fresh news for this symbol into the article queue (mirrors
+    #    the pre-ingest step of the analysis stream: RSS feeds + Yahoo
+    #    Finance news for the symbol, stored via the worker's upsert).
+    try:
+        await _pull_news_for_symbol(db, symbol)
+    except Exception as e:
+        print(f"[trade-list] news pull error for {symbol}: {e}")
+
+    # 2. Run the full analysis pipeline on the symbol.
+    from routers.analysis import run_analysis_for_pending_articles
+    response = await run_analysis_for_pending_articles(
+        db=db,
+        symbols=[symbol],
+        trigger_source="trade_list",
+    )
+
+    if response is None:
+        return {"ok": False, "error": f"Analysis for {symbol} did not produce a result"}
+
+    # 3. Extract the per-symbol writeup + signal and persist them.
+    from datetime import datetime, timezone
+    score = (response.sentiment_scores or {}).get(symbol)
+    reasoning = ""
+    confidence = 0.0
+    if score is not None:
+        reasoning = str(getattr(score, "reasoning", "") or "").strip()
+        confidence = float(getattr(score, "confidence", 0.0) or 0.0)
+
+    signal = getattr(response, "trading_signal", None)
+    signal_type = str(getattr(signal, "signal_type", "HOLD") or "HOLD")
+    rec = None
+    for r in (getattr(signal, "recommendations", None) or []):
+        if str(r.get("underlying_symbol") or r.get("symbol") or "").upper() == symbol:
+            rec = r
+            break
+    action = str((rec or {}).get("action") or signal_type or "HOLD")
+
+    if reasoning:
+        opportunity.reasoning = reasoning
+    # Keep the column's bullish/bearish/neutral vocabulary (discovery and
+    # default_score write the same values); map the trade action onto it.
+    _act = action.strip().upper()
+    if _act in ("BUY", "LONG", "COVER"):
+        opportunity.sentiment = "bullish"
+    elif _act in ("SELL", "SHORT"):
+        opportunity.sentiment = "bearish"
+    else:
+        opportunity.sentiment = "neutral"
+    # Rating = per-symbol evidence composite (insider buys + external news
+    # corroboration): NEVER the raw sentiment confidence, which saturates
+    # (~0.86 for any DIRECT-coverage symbol) and would flatten every card to
+    # the same number. The confidence is still surfaced in the response below.
+    composite = _rebuild_composite_score(db, symbol)
+    if composite is not None:
+        opportunity.score = composite
+    opportunity.analyzed_at = datetime.now(timezone.utc)
+    db.commit()
+
+    return {
+        "ok": True,
+        "symbol": symbol,
+        "company_name": opportunity.company_name,
+        "reasoning": reasoning or opportunity.reasoning,
+        "sentiment": action.lower(),
+        "signal_type": action,
+        "confidence": round(confidence, 2),
+        "score": opportunity.score,
+        "analyzed_at": opportunity.analyzed_at.isoformat() if opportunity.analyzed_at else None,
+        "posts_scraped": int(getattr(response, "posts_scraped", 0) or 0),
+    }
+
+
+async def _pull_news_for_symbol(db, symbol: str) -> int:
+    """Fetch RSS + Yahoo Finance news for one symbol and store it in the queue.
+
+    Returns the number of articles stored. Mirrors the analysis stream's
+    pre-ingest step so the pipeline has fresh material for the symbol.
+    """
+    import asyncio
+    from services.app_config import get_or_create_app_config, build_enabled_rss_feed_map, build_enabled_rss_feed_labels
+    from services.data_ingestion.parser import RSSFeedParser
+    from services.data_ingestion.worker import (
+        _upsert_scraped_article,
+        _utc_now,
+        _coerce_utc,
+        check_fast_lane,
+        fetch_article_text,
+    )
+
+    config = get_or_create_app_config(db)
+    merged_feeds = build_enabled_rss_feed_map(config)
+    merged_labels = build_enabled_rss_feed_labels(config)
+    parser = RSSFeedParser(feeds=merged_feeds, feed_labels=merged_labels)
+
+    articles = await asyncio.to_thread(parser.parse_feeds)
+    yahoo_articles = await asyncio.to_thread(parser.fetch_yahoo_finance_news, [symbol])
+    articles.extend(yahoo_articles)
+
+    stored = 0
+    for article in articles:
+        link = str(article.link or "").strip()
+        if not link:
+            continue
+        fallback = " ".join(
+            p for p in [article.summary or "", article.content or "", article.title or ""] if p
+        )
+        try:
+            full_content = await fetch_article_text(link, fallback_text=fallback)
+        except Exception:
+            full_content = fallback
+        summary_blob = " ".join([article.title or "", article.summary or "", full_content or ""])
+        fast_hit = check_fast_lane(summary_blob)
+        row, is_new = _upsert_scraped_article(db, article, full_content, fast_hit)
+        db.commit()
+        if is_new:
+            stored += 1
+
+    print(f"[trade-list] news pull for {symbol}: {stored} new articles stored")
+    return stored
 
 
 @router.delete("/{opportunity_id}")

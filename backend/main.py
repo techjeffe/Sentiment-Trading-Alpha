@@ -24,6 +24,7 @@ from database.engine import SessionLocal
 from database.models import AnalysisResult
 from database.models import init_db
 from routers.analysis import router as analysis_router
+from routers.alpha import router as alpha_router
 from routers.alpaca import router as alpaca_router
 from routers.config import router as config_router
 from routers.edgar import router as edgar_router
@@ -31,7 +32,6 @@ from routers.news import router as news_router
 from routers.news_sources import router as news_sources_router
 from routers.trade_list import router as trade_list_router
 from routers.discovery import router as discovery_router
-from routers.alpha import router as alpha_router
 from services.app_config import config_to_dict_with_stats, get_or_create_app_config
 from services.pnl_tracker import PnLTracker, SCHEDULER_INTERVAL_SECONDS
 from services.data_ingestion.worker import run_ingestion_cycle
@@ -178,6 +178,135 @@ async def _stop_monitor_scheduler_loop():
         except Exception as exc:
             print(f"[stop-monitor] loop error: {exc}")
         await asyncio.sleep(STOP_MONITOR_INTERVAL_SECONDS)
+
+
+async def _auto_discovery_scheduler_loop():
+    """Auto-discovery scheduler — runs the discovery pipeline on a daily cadence.
+
+    Gated by config: auto_discovery_enabled (default on) and
+    auto_discovery_interval_hours (default 12 → twice a day). Newly found
+    opportunities are auto-added to the trade list, same as the manual
+    "Discover New" button.
+    """
+    startup_grace_seconds = 60
+    interval_seconds = 3600
+    print(f"Auto-discovery scheduler: waiting {startup_grace_seconds}s before first check")
+    await asyncio.sleep(startup_grace_seconds)
+
+    while True:
+        try:
+            db = SessionLocal()
+            try:
+                config = get_or_create_app_config(db)
+                enabled = bool(getattr(config, "auto_discovery_enabled", True))
+                interval_hours = int(getattr(config, "auto_discovery_interval_hours", 12) or 12)
+                interval_seconds = max(3600, interval_hours * 3600)
+
+                if not enabled:
+                    await asyncio.sleep(3600)
+                    continue
+
+                print(f"[auto-discovery] Running scheduled discovery (every {interval_hours}h)")
+                from routers.discovery import run_discovery_pipeline
+                result = await run_discovery_pipeline(
+                    db=db,
+                    min_score=30,
+                    max_results=20,
+                    include_pnd=False,
+                    auto_add=True,
+                )
+                print(
+                    "[auto-discovery] "
+                    f"articles={result.total_articles_processed} "
+                    f"tickers={result.tickers_discovered} "
+                    f"opportunities={result.opportunities_found}"
+                )
+
+                # Auto-analyze newly found (or still-unanalyzed) opportunities
+                # in the background so the trade list is ready when the user
+                # opens it. Gated by auto_analyze_opportunities (default on).
+                auto_analyze = bool(getattr(config, "auto_analyze_opportunities", True))
+                if auto_analyze:
+                    from database.models import TradingOpportunity
+                    from routers.trade_list import analyze_opportunities_in_background
+                    pending_ids = [
+                        o.id for o in db.query(TradingOpportunity).filter(
+                            TradingOpportunity.status == "watchlist",
+                            TradingOpportunity.analyzed_at.is_(None),
+                        ).all()
+                    ]
+                    if pending_ids:
+                        asyncio.create_task(analyze_opportunities_in_background(pending_ids))
+                        print(
+                            "[auto-discovery] queued background analysis for "
+                            f"{len(pending_ids)} unanalyzed opportunities"
+                        )
+            finally:
+                db.close()
+        except Exception as e:
+            print(f"[auto-discovery] scheduler error: {e}")
+            import traceback
+            print(traceback.format_exc())
+
+        await asyncio.sleep(interval_seconds)
+
+
+async def _score_validation_scheduler_loop():
+    """Score-validation scheduler — keeps price history fresh so forward-return
+    windows keep maturing without manual --fetch.
+
+    Gated by config: score_validation_enabled (default on) and
+    score_validation_interval_hours (default 24). Each tick pulls missing
+    daily history for every trade-list symbol (delta upsert only) so the
+    validation report gains matured outcome samples over time.
+    """
+    startup_grace_seconds = 120
+    interval_seconds = 3600
+    print(f"Score-validation scheduler: waiting {startup_grace_seconds}s before first check")
+    await asyncio.sleep(startup_grace_seconds)
+
+    while True:
+        try:
+            db = SessionLocal()
+            try:
+                config = get_or_create_app_config(db)
+                enabled = bool(getattr(config, "score_validation_enabled", True))
+                interval_hours = int(getattr(config, "score_validation_interval_hours", 24) or 24)
+                interval_seconds = max(3600, interval_hours * 3600)
+
+                if not enabled:
+                    await asyncio.sleep(3600)
+                    continue
+
+                from database.models import TradingOpportunity
+                from services.score_validation import refresh_price_history
+                symbols = [
+                    o.symbol for o in db.query(TradingOpportunity).all() if o.symbol
+                ]
+
+                def _refresh():
+                    # Own session: this runs in a worker thread so the blocking
+                    # yfinance pulls (3s/symbol) don't freeze the event loop.
+                    tdb = SessionLocal()
+                    try:
+                        return refresh_price_history(tdb, symbols)
+                    finally:
+                        tdb.close()
+
+                result = await asyncio.to_thread(_refresh)
+                print(
+                    "[score-validation] price refresh: "
+                    f"fetched={len(result['fetched'])}, "
+                    f"still_missing={result['still_missing']}"
+                )
+            finally:
+                db.close()
+        except Exception as e:
+            print(f"[score-validation] scheduler error: {e}")
+            import traceback
+            print(traceback.format_exc())
+
+        await asyncio.sleep(interval_seconds)
 
 
 async def _alpaca_poll_scheduler_loop():
@@ -623,6 +752,12 @@ async def lifespan(app: FastAPI):
     auto_analysis_task = asyncio.create_task(_auto_analysis_scheduler_loop())
     print("Auto-analysis scheduler started (runs on configured interval)")
 
+    auto_discovery_task = asyncio.create_task(_auto_discovery_scheduler_loop())
+    print("Auto-discovery scheduler started (2x daily by default)")
+
+    score_validation_task = asyncio.create_task(_score_validation_scheduler_loop())
+    print("Score-validation scheduler started (daily by default)")
+
     try:
         from services.app_config import get_or_create_app_config
         from services.secret_store import get_telegram_credentials
@@ -668,6 +803,8 @@ async def lifespan(app: FastAPI):
         (telegram_bot_task, "telegram_bot"),
         (edgar_poll_task, "edgar_poll"),
         (auto_analysis_task, "auto_analysis"),
+        (auto_discovery_task, "auto_discovery"),
+        (score_validation_task, "score_validation"),
     ]:
         if task:
             task.cancel()
@@ -888,6 +1025,7 @@ async def get_metrics():
 
 
 app.include_router(analysis_router, prefix="/api/v1", tags=["API"])
+app.include_router(alpha_router, prefix="/api/v1", tags=["API"])
 app.include_router(config_router, prefix="/api/v1", tags=["config"])
 app.include_router(alpaca_router, prefix="/api/v1", tags=["alpaca"])
 app.include_router(edgar_router, prefix="/api/v1/edgar", tags=["edgar"])
@@ -895,7 +1033,6 @@ app.include_router(news_router, prefix="/api/v1/news", tags=["news"])
 app.include_router(news_sources_router, prefix="/api/v1", tags=["news-sources"])
 app.include_router(trade_list_router, prefix="/api/v1", tags=["trade-list"])
 app.include_router(discovery_router, prefix="/api/v1", tags=["discovery"])
-app.include_router(alpha_router, prefix="/api/v1", tags=["alpha"])
 
 
 if __name__ == "__main__":

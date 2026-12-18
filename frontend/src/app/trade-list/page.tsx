@@ -9,6 +9,7 @@ import { SourceDetailModal } from "./components/SourceDetailModal";
 interface TradingOpportunity {
   id: number;
   symbol: string;
+  company_name: string | null;
   score: number;
   sentiment: string;
   reasoning: string;
@@ -17,7 +18,9 @@ interface TradingOpportunity {
   is_pump_and_dump: boolean;
   flags: string[];
   sources: string[];
+  max_insider_value: number | null;
   added_at: string;
+  analyzed_at: string | null;
   status: string;
   notes: string | null;
 }
@@ -43,6 +46,28 @@ export default function TradeListPage() {
   const [newCount, setNewCount] = useState(0);
   const [discovering, setDiscovering] = useState(false);
   const [sourceModalOpp, setSourceModalOpp] = useState<TradingOpportunity | null>(null);
+  const [analyzingId, setAnalyzingId] = useState<number | null>(null);
+  const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [analyzingAll, setAnalyzingAll] = useState(false);
+  const [analyzeAllNote, setAnalyzeAllNote] = useState<string | null>(null);
+
+  // Human-readable labels for signal sources, shown inline so users don't
+  // have to open the source modal to understand what drove the score.
+  const SOURCE_LABELS: Record<string, string> = {
+    NEWS: "News",
+    SEC_INSIDER: "Insider Buying",
+    SEC_FILING: "SEC Filing",
+    REDDIT: "Reddit",
+    TWITTER: "Twitter/X",
+    STOCKTWITS: "StockTwits",
+    OPTIONS_FLOW: "Options Flow",
+    VOLUME_SPIKE: "Volume Spike",
+    CONGRESS: "Congress Trading",
+    POLYMARKET: "Polymarket",
+  };
+
+  const sourceLabel = (name: string) =>
+    SOURCE_LABELS[name] || name.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 
   // Check if opportunity is new (added in last 24 hours)
   const isNew = (addedAt: string) => {
@@ -154,11 +179,69 @@ export default function TradeListPage() {
     }
   };
 
+  const analyzeOpportunity = async (opp: TradingOpportunity) => {
+    setAnalyzingId(opp.id);
+    setAnalyzeError(null);
+    try {
+      const response = await fetch(`/api/v1/trade-list/${opp.id}/analyze`, {
+        method: 'POST',
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        throw new Error(data?.detail || `Analysis failed (${response.status})`);
+      }
+      await fetchTradeList();
+    } catch (err) {
+      setAnalyzeError(err instanceof Error ? err.message : "Analysis failed");
+    } finally {
+      setAnalyzingId(null);
+    }
+  };
+
+  const runAnalyzeAll = async () => {
+    setAnalyzingAll(true);
+    setAnalyzeAllNote(null);
+    try {
+      const response = await fetch('/api/v1/trade-list/analyze-all', {
+        method: 'POST',
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        throw new Error(data?.detail || `Analysis failed (${response.status})`);
+      }
+      const data = await response.json();
+      setAnalyzeAllNote(
+        data.count > 0
+          ? `Analysis started for ${data.count} opportunities — cards update as each symbol completes.`
+          : "No opportunities to analyze."
+      );
+    } catch (err) {
+      setAnalyzeError(err instanceof Error ? err.message : "Analysis failed");
+    } finally {
+      setAnalyzingAll(false);
+    }
+  };
+
   const getScoreColor = (score: number) => {
     if (score >= 70) return "text-green-400 bg-green-500/20 border-green-500/50";
     if (score >= 50) return "text-blue-400 bg-blue-500/20 border-blue-500/50";
     if (score >= 30) return "text-yellow-400 bg-yellow-500/20 border-yellow-500/50";
     return "text-red-400 bg-red-500/20 border-red-500/50";
+  };
+
+  // Insider buy-size tier colors (mirrors the scorer's +2/+5/+7/+10 tiers).
+  const insiderTierColor = (v: number) => {
+    if (v > 5_000_000) return "text-emerald-300 bg-emerald-500/20 border-emerald-500/50";
+    if (v > 1_000_000) return "text-green-300 bg-green-500/20 border-green-500/50";
+    if (v > 500_000) return "text-blue-300 bg-blue-500/20 border-blue-500/50";
+    if (v > 100_000) return "text-slate-300 bg-slate-500/20 border-slate-500/50";
+    return "text-slate-500 bg-slate-800/60 border-slate-700/50";
+  };
+
+  const formatMoney = (v: number) => {
+    if (v >= 1_000_000) return `$${(v / 1_000_000).toFixed(2)}M`;
+    if (v >= 1_000) return `$${(v / 1_000).toFixed(0)}K`;
+    return `$${v.toFixed(0)}`;
   };
 
   return (
@@ -181,6 +264,14 @@ export default function TradeListPage() {
                 Track and manage discovered trading opportunities
               </p>
             </div>
+            <button
+              onClick={runAnalyzeAll}
+              disabled={analyzingAll}
+              className="bg-purple-600 hover:bg-purple-700 disabled:opacity-60 disabled:cursor-not-allowed text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2"
+              title="Run full sentiment analysis on all watchlist and trading opportunities in the background"
+            >
+              {analyzingAll ? "⏳ Starting…" : "🔬 Analyze All"}
+            </button>
             <button
               onClick={runDiscovery}
               disabled={discovering}
@@ -283,6 +374,18 @@ export default function TradeListPage() {
           </div>
         )}
 
+        {analyzeError && (
+          <div className="bg-red-500/10 border border-red-500/50 text-red-400 px-4 py-3 rounded-lg mb-8">
+            Analysis error: {analyzeError}
+          </div>
+        )}
+
+        {analyzeAllNote && (
+          <div className="bg-purple-500/10 border border-purple-500/30 text-purple-300 px-4 py-3 rounded-lg mb-8">
+            {analyzeAllNote}
+          </div>
+        )}
+
         {/* Loading */}
         {loading && (
           <div className="text-center py-12">
@@ -308,7 +411,7 @@ export default function TradeListPage() {
                   <div key={opp.id} className="bg-slate-900 border border-slate-800 rounded-xl p-6 hover:border-slate-700 transition-colors">
                     <div className="flex items-start justify-between">
                       <div className="flex-1">
-                        <div className="flex items-center gap-3 mb-3">
+                        <div className="flex items-center gap-3 mb-1">
                           <h3 className="text-xl font-bold text-white">
                             {opp.symbol}
                           </h3>
@@ -325,6 +428,14 @@ export default function TradeListPage() {
                               ⚠️ P&D Risk
                             </span>
                           )}
+                          {opp.max_insider_value != null && opp.max_insider_value > 0 && (
+                            <span
+                              className={`px-3 py-1 rounded-full text-sm font-medium border ${insiderTierColor(opp.max_insider_value)}`}
+                              title={`Largest insider open-market purchase: ${formatMoney(opp.max_insider_value)}`}
+                            >
+                              💼 {formatMoney(opp.max_insider_value)}
+                            </span>
+                          )}
                           <span className={`px-3 py-1 rounded-full text-xs font-medium ${
                             opp.status === 'watchlist' ? 'bg-slate-500/20 text-slate-300' :
                             opp.status === 'trading' ? 'bg-green-500/20 text-green-400' :
@@ -333,9 +444,34 @@ export default function TradeListPage() {
                             {opp.status}
                           </span>
                         </div>
-                        
+
+                        {opp.company_name && (
+                          <p className="text-slate-400 text-sm mb-2">
+                            {opp.company_name}
+                          </p>
+                        )}
+
                         <p className="text-slate-300 mb-3 leading-relaxed">{opp.reasoning}</p>
-                        
+
+                        {opp.sources.length > 0 && (
+                          <div className="flex items-center gap-2 flex-wrap mb-3">
+                            {opp.sources.map((src) => (
+                              <span
+                                key={src}
+                                className="px-2 py-0.5 rounded-full text-xs font-medium bg-blue-500/10 text-blue-300 border border-blue-500/30"
+                              >
+                                {sourceLabel(src)}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {opp.analyzed_at && (
+                          <p className="text-xs text-green-400 mb-2">
+                            ✓ Analyzed {new Date(opp.analyzed_at).toLocaleString()}
+                          </p>
+                        )}
+
                         <div className="flex items-center gap-4 text-sm text-slate-400 mb-2">
                           <span className="flex items-center gap-1">
                             <TrendingUp size={14} />
@@ -365,6 +501,14 @@ export default function TradeListPage() {
                       </div>
                       
                       <div className="ml-4 flex flex-col gap-2 min-w-[160px]">
+                        <button
+                          onClick={() => analyzeOpportunity(opp)}
+                          disabled={analyzingId === opp.id}
+                          className="bg-purple-600 hover:bg-purple-700 disabled:opacity-60 disabled:cursor-not-allowed text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
+                          title="Pull fresh news and run full sentiment analysis on this symbol"
+                        >
+                          {analyzingId === opp.id ? "⏳ Analyzing… (1-2 min)" : opp.analyzed_at ? "↻ Re-analyze" : "🔬 Analyze"}
+                        </button>
                         {opp.status === 'watchlist' && (
                           <>
                             <button

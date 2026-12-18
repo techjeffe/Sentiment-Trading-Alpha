@@ -60,6 +60,28 @@ def _spearman(xs: List[float], ys: List[float]) -> Optional[float]:
     return round(num / (dx * dy), 4)
 
 
+# ── Score→outcome validation endpoint ──────────────────────────────────────
+
+
+@router.get("/score-validation")
+def get_score_validation(
+    main_db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Score → outcome validation report.
+
+    Buckets every scored trade-list opportunity by its rating and measures the
+    mean forward return (5/10/20 trading days) plus alpha vs the benchmark,
+    so the page can honestly show whether high scores actually beat low ones.
+    All scores are a hypothesis until enough matured outcomes accumulate —
+    the report's immature counts are that truth.
+    """
+    from services.score_validation import compute_report, fetch_status
+    report = compute_report(main_db)
+    report["fetch_status"] = fetch_status()
+    return report
+
+
 # ── IC endpoint ───────────────────────────────────────────────────────────────
 
 

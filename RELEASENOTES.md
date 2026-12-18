@@ -1,5 +1,42 @@
 # Release Notes
 
+## 📋 Trade List: company names, real reasoning, per-symbol analysis, 2x daily auto-discovery
+
+### What Changed
+- **Company names on every card** — each opportunity now shows the full company name (e.g. "TSM → Taiwan Semiconductor Manufacturing Company Limited") under the ticker. Populated at discovery time from the SEC insider signal when available, else yfinance; existing rows are hydrated on read. New `company_name` column on `trading_opportunities` (auto-migrated).
+- **Real reasoning, not "Heuristic scoring"** — new **Analyze** button per card pulls fresh news for the symbol (RSS + Yahoo Finance) and runs the full backend sentiment pipeline (the same analysis a tracked symbol gets). The LLM analyst writeup and sentiment are stored back on the opportunity (`analyzed_at` column) so the trade list shows *why* the symbol was chosen. Button shows "⏳ Analyzing… (1-2 min)" while running; becomes "↻ Re-analyze" after the first pass.
+- **Ratings stay a per-symbol evidence composite, not LLM confidence** — the card score recomputes on analyze from stored evidence (SEC insider buys + news articles that mention the symbol, plus SEC filings and on-market volume spikes) through the same scoring pipeline discovery uses, so each stock keeps its own differentiated rating. The raw sentiment `confidence` saturated (~0.86 for any DIRECT-coverage symbol) and flattened every card to 86; it is surfaced in the API response but no longer used as the rating.
+- **Insider buy-size tiers** — larger open-market insider purchases add score points on top of the catalyst base (largest single buy wins): >$100K → +2, >$500K → +5, >$1M → +7, >$5M → +10, applied in the shared `default_score` so discovery and the trade-list composite agree. The trade-list card now shows a 💼 buy-size badge (e.g. 💼 $1.47M) colored by tier via a new `max_insider_value` field on the API.
+- **Score→outcome validation loop** (`backend/scripts/score_validation.py`) — measures whether the rating actually predicts forward returns: snapshots a price baseline for every scored opportunity, computes 5/10/20 trading-day forward returns bucketed by score, and reports mean return + alpha vs QQQ. All scores are a hypothesis until this table fills with matured outcomes; run with `--fetch` once to bootstrap baselines, then periodically.
+- **Alpha Analytics page now shows score validation** — replaced the (dead, unregistered) IC/attribution/perturbation page with the score→outcome dashboard: overview chips, bucket table (mean forward return + alpha vs QQQ), and a per-symbol outcomes table. Backed by the new `GET /api/v1/alpha/score-validation` endpoint; the alpha router is now actually mounted in `main.py`.
+- **Auto-run scheduler** — `_score_validation_scheduler_loop` refreshes price history for every trade-list symbol daily (config: `score_validation_enabled`, `score_validation_interval_hours`, default 24h) so forward-return windows keep maturing without manual `--fetch`.
+- **Inline source labels** — the signal sources (Insider Buying, News, Options Flow, …) render as chips on the card, so users don't have to open the source modal to see what drove the score.
+- **2x daily auto-discovery** — new background scheduler runs the discovery pipeline every 12h (config: `auto_discovery_enabled`, `auto_discovery_interval_hours` on app_config, auto-migrated) and auto-adds new opportunities, same as the manual "Discover New" button. Discovery pipeline extracted into a shared `run_discovery_pipeline()` used by both the endpoint and the scheduler.
+
+### Testing
+- Migration applied to the live DB (4 new columns).
+- Verified live: GET /trade-list returns company names; POST /trade-list/{id}/analyze ran the full pipeline on TSM (50 posts scraped, real writeup persisted); auto-discovery scheduler ran and auto-added 5 opportunities with company names.
+- `tsc --noEmit` clean for trade-list page (pre-existing recharts errors in alpha/page.tsx only).
+
+### Review follow-ups (issue #48)
+- Score-validation price refresh now tops up recent bars for *all* symbols (delta pull) so forward windows keep maturing; previously symbols with any history were never refreshed.
+- Blocking yfinance/SEC calls in the schedulers, discovery and `GET /trade-list` moved off the event loop (`asyncio.to_thread`); company-name lookups are capped at 10 per page load.
+- Failed company-name lookups return `None` and are never cached/persisted (previously the ticker was stored as the name).
+- Analyze keeps the `bullish/bearish/neutral` sentiment vocabulary instead of writing `buy/sell/hold`.
+- Auto-discovery no longer re-adds symbols that are already `trading` (dedupes against watchlist + trading).
+- Rebased onto main after admin-auth hardening (#45): all new routes sit behind `require_admin_token`; the score-validation page calls go through the token-injecting proxy; new schedulers are cancelled on shutdown.
+- Known follow-ups: expose `auto_discovery_*` / `score_validation_*` / `auto_analyze_opportunities` in the Admin UI and move discovery/score constants into `logic_config.json`.
+
+### Files Changed
+- `backend/database/models.py`, `backend/database/migrate.py`
+- `backend/services/ticker_info.py` (new)
+- `backend/routers/discovery.py`, `backend/routers/trade_list.py`, `backend/main.py`
+- `frontend/src/app/trade-list/page.tsx`
+
+---
+
+# Release Notes
+
 ## 🐛 Fixes: snapshot rerun 500, IC never operating, start_et crash, stale IC window
 
 ### What Changed
