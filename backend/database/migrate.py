@@ -88,6 +88,30 @@ def migrate():
                 conn.exec_driver_sql(f"ALTER TABLE app_config ADD COLUMN {column_name} {column_type}{null_sql}{default_sql}")
                 conn.commit()
 
+        # ── app_config: auto-discovery scheduler columns ────────────────────
+        for column_name, column_type, default_value in [
+            ("auto_discovery_enabled", "BOOLEAN", "1"),
+            ("auto_discovery_interval_hours", "INTEGER", "12"),
+            ("auto_analyze_opportunities", "BOOLEAN", "1"),
+            ("score_validation_enabled", "BOOLEAN", "1"),
+            ("score_validation_interval_hours", "INTEGER", "24"),
+        ]:
+            if column_name not in existing_cols:
+                print(f"Adding {column_name} to app_config...")
+                conn.exec_driver_sql(f"ALTER TABLE app_config ADD COLUMN {column_name} {column_type} NOT NULL DEFAULT {default_value}")
+                conn.commit()
+
+        # ── trading_opportunities: enrichment columns ───────────────────────
+        opp_cols = [row[1] for row in conn.execute(text("PRAGMA table_info(trading_opportunities)")).fetchall()]
+        for column_name, column_type in [
+            ("company_name", "VARCHAR(255)"),
+            ("analyzed_at", "DATETIME"),
+        ]:
+            if column_name not in opp_cols:
+                print(f"Adding {column_name} to trading_opportunities...")
+                conn.exec_driver_sql(f"ALTER TABLE trading_opportunities ADD COLUMN {column_name} {column_type}")
+                conn.commit()
+
         # ── app_config: nullable trading-logic override columns ─────────────
         for column_name, column_type in [
             ("vol_sizing_portfolio_cap_usd", "REAL"),

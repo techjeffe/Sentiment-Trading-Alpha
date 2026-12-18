@@ -326,6 +326,11 @@ class AppConfig(Base):
 
     auto_run_enabled = Column(Boolean, nullable=False, default=True)
     auto_run_interval_minutes = Column(Integer, nullable=False, default=30)
+    auto_discovery_enabled = Column(Boolean, nullable=False, default=True)
+    auto_discovery_interval_hours = Column(Integer, nullable=False, default=12)
+    auto_analyze_opportunities = Column(Boolean, nullable=False, default=True)
+    score_validation_enabled = Column(Boolean, nullable=False, default=True)
+    score_validation_interval_hours = Column(Integer, nullable=False, default=24)
     tracked_symbols = Column(JSON, nullable=False, default=["USO", "IBIT", "QQQ", "SPY"])
     custom_symbols = Column(JSON, nullable=False, default=[])
     max_posts = Column(Integer, nullable=False, default=50)
@@ -813,6 +818,7 @@ class TradingOpportunity(Base):
     
     id = Column(Integer, primary_key=True, index=True)
     symbol = Column(String(10), nullable=False, index=True)
+    company_name = Column(String(255), nullable=True)
     score = Column(Integer, nullable=False)
     sentiment = Column(String(20), nullable=False)
     reasoning = Column(Text)
@@ -824,6 +830,7 @@ class TradingOpportunity(Base):
     
     # User action
     added_at = Column(DateTime, server_default=func.now())
+    analyzed_at = Column(DateTime, nullable=True)
     status = Column(String(20), default="watchlist")  # watchlist, trading, closed
     notes = Column(Text)
     
