@@ -168,6 +168,11 @@ docker compose up --build
 - **App:** [http://localhost:3000](http://localhost:3000)
 - **Settings:** Click "Admin" in the app to configure everything
 
+#### Remote access (Tailscale)
+By default Docker only listens on `127.0.0.1`, so the app is reachable from the machine running it. The app adds its admin token to every request itself, so anyone who can open the dashboard has full admin access. Only expose it on a network you trust. To use it from other devices on your tailnet, pick one:
+- **`tailscale serve` (recommended):** run `tailscale serve --bg 3000` on the Docker host. No config changes, and you get HTTPS on your `*.ts.net` name.
+- **Bind to your Tailscale IP:** set `BIND_ADDR=100.x.y.z` in `.env` and run `docker compose up -d`. Don't use `0.0.0.0` unless you've added your own authentication.
+
 ---
 
 ## 🖥️ What You'll See
