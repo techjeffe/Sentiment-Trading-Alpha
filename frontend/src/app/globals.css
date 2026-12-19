@@ -14,6 +14,10 @@
 }
 
 html { font-size: 14px; }
+* { scrollbar-width: thin; scrollbar-color: #334155 transparent; }
+*::-webkit-scrollbar { height: 8px; width: 8px; }
+*::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+*::-webkit-scrollbar-track { background: transparent; }
 body {
   font-size: 1rem;
   line-height: 1.5;

@@ -2,137 +2,68 @@
 
 import GlassCard from "./GlassCard";
 import { AnalysisSnapshotItem } from "@/lib/types/analysis";
-import { formatSnapshotLabel } from "@/lib/utils/formatters";
-import { LAST_VIEWED_ANALYSIS_REQUEST_ID_KEY } from "@/lib/constants/analysis";
-import { useMemo, useState } from "react";
+import { relativeAge, snapshotModelLabel } from "./LastRunStrip";
+import { useMemo } from "react";
 
 interface PullHistoryCardProps {
     snapshots: AnalysisSnapshotItem[];
     currentRequestId: string | undefined;
+    /** Selecting a past run loads it into the active readout. */
+    onSelect?: (requestId: string) => void;
+    loadingId?: string | null;
 }
 
-export default function PullHistoryCard({ snapshots, currentRequestId }: PullHistoryCardProps) {
-    const [viewingId, setViewingId] = useState<string | null>(null);
+export default function PullHistoryCard({ snapshots, currentRequestId, onSelect, loadingId }: PullHistoryCardProps) {
+    const sorted = useMemo(() => [...snapshots].sort((a, b) => {
+        if (!a.timestamp) return 1;
+        if (!b.timestamp) return -1;
+        return new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
+    }), [snapshots]);
 
-    const sortedSnapshots = useMemo(() => {
-        return [...snapshots].sort((a, b) => {
-            if (!a.timestamp) return 1;
-            if (!b.timestamp) return -1;
-            return new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
-        });
-    }, [snapshots]);
-
-    const isCurrent = (id: string) => id === currentRequestId;
-    const isLastViewed = (id: string) =>
-        typeof window !== "undefined" && localStorage.getItem(LAST_VIEWED_ANALYSIS_REQUEST_ID_KEY) === id;
+    const sigTone = (t?: string) => t === "LONG" ? "text-emerald-300 bg-emerald-500/15" : t === "SHORT" ? "text-red-300 bg-red-500/15" : "text-slate-300 bg-slate-700/50";
 
     return (
         <GlassCard>
-            <h2 className="text-sm font-semibold text-slate-300 mb-4">Analysis History</h2>
-
-            {sortedSnapshots.length === 0 ? (
-                <p className="text-sm text-slate-400 italic">No saved analyses yet.</p>
+            <div className="flex items-baseline justify-between mb-3">
+                <h2 className="text-sm font-semibold text-slate-200">Analysis History</h2>
+                <span className="text-xs text-slate-400">Select a run to load it on the Signal tab</span>
+            </div>
+            {sorted.length === 0 ? (
+                <p className="text-sm text-slate-400">No saved analyses yet. Run an analysis to start your history.</p>
             ) : (
-                <div className="space-y-2">
-                    {sortedSnapshots.map((snapshot, idx) => {
-                        const current = isCurrent(snapshot.request_id);
-                        const lastViewed = isLastViewed(snapshot.request_id);
-                        const expanded = viewingId === snapshot.request_id;
-
-                        // Compare with the next older snapshot for signal flip detection
-                        const olderSnapshot = idx < sortedSnapshots.length - 1 ? sortedSnapshots[idx + 1] : null;
-                        const signalFlipped = olderSnapshot
-                            && (snapshot.signal_type ?? "HOLD") !== (olderSnapshot.signal_type ?? "HOLD");
-                        const articleDrop = olderSnapshot
-                            ? olderSnapshot.posts_scraped - snapshot.posts_scraped
-                            : 0;
-                        const significantArticleDrop = articleDrop >= 5 && snapshot.posts_scraped <= 3;
-
+                <ul className="divide-y divide-slate-800/80">
+                    {sorted.map((snap, idx) => {
+                        const current = snap.request_id === currentRequestId;
+                        const older = idx < sorted.length - 1 ? sorted[idx + 1] : null;
+                        const flipped = !!older && (snap.signal_type ?? "HOLD") !== (older.signal_type ?? "HOLD");
+                        const gap = !!older && older.posts_scraped - snap.posts_scraped >= 5 && snap.posts_scraped <= 3;
+                        const disabled = !snap.snapshot_available;
                         return (
-                            <div
-                                key={snapshot.request_id}
-                                className={`rounded-xl border p-3 transition-colors cursor-pointer ${current
-                                    ? "border-blue-500/40 bg-blue-500/10"
-                                    : lastViewed
-                                        ? "border-yellow-500/30 bg-yellow-500/5"
-                                        : "border-slate-700/50 bg-slate-800/30 hover:bg-slate-800/50"
-                                    }`}
-                                onClick={() => setViewingId(expanded ? null : snapshot.request_id)}
-                            >
-                                <div className="flex items-center justify-between">
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                        {current && (
-                                            <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300">
-                                                CURRENT
-                                            </span>
-                                        )}
-                                        {lastViewed && !current && (
-                                            <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-yellow-500/20 text-yellow-300">
-                                                LAST VIEWED
-                                            </span>
-                                        )}
-                                        {signalFlipped && (
-                                            <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">
-                                                SIGNAL FLIP: {olderSnapshot!.signal_type || "HOLD"} → {snapshot.signal_type || "HOLD"}
-                                            </span>
-                                        )}
-                                        {significantArticleDrop && (
-                                            <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-300">
-                                                DATA GAP ({snapshot.posts_scraped} articles, was {olderSnapshot!.posts_scraped})
-                                            </span>
-                                        )}
-                                        <span className="text-xs font-mono text-slate-300">
-                                            {snapshot.request_id.slice(0, 8)}...
-                                        </span>
-                                    </div>
-                                    <span className="text-xs text-slate-400">
-                                        {snapshot.timestamp ? new Date(snapshot.timestamp).toLocaleString() : "Unknown"}
+                            <li key={snap.request_id}>
+                                <button
+                                    type="button"
+                                    disabled={disabled || !onSelect}
+                                    onClick={() => onSelect?.(snap.request_id)}
+                                    aria-current={current ? "true" : undefined}
+                                    title={disabled ? "Snapshot no longer available" : snap.timestamp ? new Date(snap.timestamp).toLocaleString() : undefined}
+                                    className={`w-full flex items-center gap-3 px-2 py-2 text-left text-xs rounded-lg transition-colors ${current ? "bg-blue-500/10" : "hover:bg-slate-800/50"} ${disabled ? "opacity-50 cursor-not-allowed" : ""}`}
+                                >
+                                    <span className="w-16 shrink-0 text-slate-300">{relativeAge(snap.timestamp)}</span>
+                                    <span className={`w-14 shrink-0 text-center font-bold rounded px-1.5 py-0.5 ${sigTone(snap.signal_type)}`}>{snap.signal_type || "HOLD"}</span>
+                                    <span className="flex-1 min-w-0 truncate font-mono text-slate-300">{snapshotModelLabel(snap)}</span>
+                                    <span className="shrink-0 text-slate-400">{snap.posts_scraped} art.</span>
+                                    <span className="hidden sm:inline shrink-0 font-mono text-slate-500">#{snap.request_id.slice(0, 8)}</span>
+                                    <span className="shrink-0 flex items-center gap-1.5 min-w-[5rem] justify-end">
+                                        {loadingId === snap.request_id && <span className="text-slate-400">Loading…</span>}
+                                        {current && <span className="font-bold px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300">VIEWING</span>}
+                                        {flipped && <span className="font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300" title={`${older!.signal_type || "HOLD"} → ${snap.signal_type || "HOLD"}`}>FLIP</span>}
+                                        {gap && <span className="font-bold px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-300">GAP</span>}
                                     </span>
-                                </div>
-
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2 text-xs">
-                                    <div>
-                                        <span className="text-slate-400">Model: </span>
-                                        <span className="font-mono text-slate-300">{snapshot.model_name}</span>
-                                    </div>
-                                    <div>
-                                        <span className="text-slate-400">Symbols: </span>
-                                        <span className="font-mono text-slate-300">{snapshot.symbols.join(", ")}</span>
-                                    </div>
-                                    <div>
-                                        <span className="text-slate-400">Articles: </span>
-                                        <span className="font-mono text-slate-300">{snapshot.posts_scraped}</span>
-                                    </div>
-                                    <div>
-                                        <span className="text-slate-400">Signal: </span>
-                                        <span className={`font-mono font-bold ${snapshot.signal_type === "LONG" ? "text-emerald-400" :
-                                            snapshot.signal_type === "SHORT" ? "text-red-400" :
-                                                "text-slate-400"
-                                            }`}>
-                                            {snapshot.signal_type || "HOLD"}
-                                        </span>
-                                    </div>
-                                </div>
-
-                                {expanded && snapshot.recommendations && snapshot.recommendations.length > 0 && (
-                                    <div className="mt-3 pt-3 border-t border-slate-700/40">
-                                        <p className="text-xs uppercase tracking-wider text-slate-400 mb-2">Recommendations</p>
-                                        <div className="space-y-1">
-                                            {snapshot.recommendations.map((rec, idx) => (
-                                                <div key={idx} className="flex items-center gap-2 text-xs">
-                                                    <span className={`font-bold ${rec.action === "BUY" ? "text-emerald-400" : "text-red-400"
-                                                        }`}>{rec.action}</span>
-                                                    <span className="font-mono text-slate-300">{rec.symbol}</span>
-                                                    <span className="text-slate-400">{rec.leverage}</span>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
+                                </button>
+                            </li>
                         );
                     })}
-                </div>
+                </ul>
             )}
         </GlassCard>
     );

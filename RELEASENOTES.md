@@ -1,5 +1,14 @@
 # Release Notes
 
+## 🎨 UI redesign 2/5: Dashboard first-paint (#68)
+
+- **No dead air** — price strip shows skeleton chips, then last-seen quotes labelled `cached` until live quotes arrive; the signal area shows a skeleton while the last saved run hydrates (previously flashed an empty "Ready" card).
+- **Fix: price strip collapsing to one symbol** — the Dashboard fetches prices before config loads (default symbols) and again for tracked symbols; the slow first response could land last and overwrite the good one. Out-of-date responses are now discarded.
+- **Last-run strip**: Fresh/Saved badge, age, model (extraction → reasoning), article count, run id and a **SIGNAL FLIP** badge vs. the previous run.
+- **Per-symbol cards** show **BUY / SELL / HOLD** with Bluster, Policy and Confidence (previously LONG/SHORT thesis); symbols with no scored articles collapse to one line; scored symbols outside the tracked list are shown too.
+- **Analysis History** is a compact, clickable table; selecting a run loads it on the Signal tab (VIEWING / FLIP / GAP badges).
+- Idle copy no longer says "local Ollama … No model detected"; includes the Analyze CTA. Dark thin scrollbars.
+
 ## 🐛 Fix: Trade List per-ticker analyses were saved as portfolio runs (#69)
 
 - **Bug** — Trade List *Re-analyze* / *Analyze All* run the full pipeline for **one** symbol and stored the result as an ordinary analysis run. The Dashboard then showed that one-ticker run as the latest signal (tracked symbols "No data", history flooded with INBX/TSN/IESC…), the next portfolio run's hysteresis/previous-signal was computed against a one-ticker run, Telegram/remote snapshots and the avg-run-duration estimate used it, and snapshot retention (default 12) let a batch of ticker runs evict every real portfolio run.

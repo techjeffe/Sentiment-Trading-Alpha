@@ -103,53 +103,58 @@ export default function SignalHero({
                 </div>
             )}
 
-            {/* Sentiment Scores */}
+            {/* Per-symbol cards */}
             <div className="mb-6">
-                <p className="text-xs uppercase tracking-wider text-slate-400 mb-3">Sentiment Scores</p>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    {trackedSymbols.map((symbol) => {
-                        const sent = sentimentScores[symbol];
-                        if (!sent) {
-                            return (
-                                <div key={symbol} className="rounded-lg border border-slate-700/50 bg-slate-800/30 p-3">
-                                    <p className="text-xs font-bold text-slate-400">{symbol}</p>
-                                    <p className="text-xs text-slate-500">No data</p>
-                                </div>
-                            );
-                        }
-                        const rec = recommendations.find(r => r.underlying_symbol === symbol);
-                        const perSymbolSignal = rec?.thesis || "HOLD";
-                        const pos = sent.market_bluster >= 0;
-                        return (
-                            <div key={symbol} className="rounded-lg border border-slate-700/50 bg-slate-800/30 p-3">
-                                <p className="text-xs font-bold text-slate-300">{symbol}</p>
-                                <p className={`text-xs font-semibold ${signalColor(perSymbolSignal)}`}>
-                                    {perSymbolSignal}
-                                </p>
-                                <div className="mt-1 space-y-1">
-                                    <div className="flex justify-between text-xs">
-                                        <span className="text-slate-400">Bluster</span>
-                                        <span className={`font-mono font-bold ${pos ? "text-emerald-400" : "text-red-400"}`}>
-                                            {formatSignedScore(sent.market_bluster)}
-                                        </span>
-                                    </div>
-                                    <div className="flex justify-between text-xs">
-                                        <span className="text-slate-400">Policy</span>
-                                        <span className={`font-mono font-bold ${sent.policy_change >= 0 ? "text-emerald-400" : "text-red-400"}`}>
-                                            {formatSignedScore(sent.policy_change)}
-                                        </span>
-                                    </div>
-                                    <div className="flex justify-between text-xs">
-                                        <span className="text-slate-400">Confidence</span>
-                                        <span className="font-mono font-bold text-blue-400">
-                                            {Math.round(sent.confidence * 100)}%
-                                        </span>
-                                    </div>
-                                </div>
+                <p className="label-caps mb-3">By symbol</p>
+                {(() => {
+                    // Include any scored symbol, even ones outside the tracked list (e.g. discovered tickers).
+                    const withData = [...trackedSymbols.filter((sym) => sentimentScores[sym]), ...Object.keys(sentimentScores).filter((sym) => !trackedSymbols.includes(sym))];
+                    const noData = trackedSymbols.filter((sym) => !sentimentScores[sym]);
+                    return (
+                        <>
+                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                                {withData.map((symbol) => {
+                                    const sent = sentimentScores[symbol];
+                                    const rec = recommendations.find((r) => (r.underlying_symbol || r.symbol) === symbol);
+                                    const action: "BUY" | "SELL" | "HOLD" = rec?.action === "BUY" || rec?.action === "SELL" ? rec.action : "HOLD";
+                                    const tone = action === "BUY"
+                                        ? "border-emerald-500/40 bg-emerald-500/5"
+                                        : action === "SELL" ? "border-red-500/40 bg-red-500/5" : "border-slate-700/60 bg-slate-800/30";
+                                    const badge = action === "BUY"
+                                        ? "bg-emerald-500/20 text-emerald-300"
+                                        : action === "SELL" ? "bg-red-500/20 text-red-300" : "bg-slate-700/60 text-slate-300";
+                                    const row = (label: string, val: string, cls: string) => (
+                                        <div className="flex justify-between text-xs">
+                                            <span className="text-slate-400">{label}</span>
+                                            <span className={`font-mono font-bold ${cls}`}>{val}</span>
+                                        </div>
+                                    );
+                                    return (
+                                        <div key={symbol} className={`rounded-xl border p-3 ${tone}`}>
+                                            <div className="flex items-center justify-between mb-2">
+                                                <span className="text-sm font-bold text-white">{symbol}</span>
+                                                <span className={`text-xs font-bold px-2 py-0.5 rounded ${badge}`}>{action}</span>
+                                            </div>
+                                            <div className="space-y-1">
+                                                {row("Bluster", formatSignedScore(sent.market_bluster), sent.market_bluster >= 0 ? "text-emerald-400" : "text-red-400")}
+                                                {row("Policy", formatSignedScore(sent.policy_change), sent.policy_change >= 0 ? "text-emerald-400" : "text-red-400")}
+                                                {row("Confidence", `${Math.round(sent.confidence * 100)}%`, "text-blue-400")}
+                                            </div>
+                                        </div>
+                                    );
+                                })}
                             </div>
-                        );
-                    })}
-                </div>
+                            {withData.length === 0 && (
+                                <p className="text-sm text-slate-400">No symbol-level scores were produced in this run.</p>
+                            )}
+                            {noData.length > 0 && (
+                                <p className="text-xs text-slate-400 mt-3">
+                                    No articles scored this run: <span className="font-mono text-slate-300">{noData.join(", ")}</span>
+                                </p>
+                            )}
+                        </>
+                    );
+                })()}
             </div>
 
             {/* Red Team Review */}
