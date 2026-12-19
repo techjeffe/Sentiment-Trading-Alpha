@@ -1,5 +1,12 @@
 # Release Notes
 
+## 🧭 Discovery page folded into Trade List (#85)
+
+- **Removed `/discovery`** and its nav entry; `/discovery` now redirects to `/trade-list`. Trade List's **Discover new** already ran the same scan and auto-adds results.
+- Kept the good parts of Discovery on Trade List: **Scan options** (min score, max results, passed to the scan), a dismissible **Last scan** summary (articles processed, tickers discovered, opportunities found, duration), and plain-language score labels (Strong / Moderate / Weak signal, Noise) in the detail drawer. P&D risk badges already existed there.
+- Discovery's manual "Add" also pushed the symbol into Tracked Symbols; that now happens only through **Start trading**, as on the Trade List already.
+- README quick start updated.
+
 ## 🛠 Fix: Alpha Analytics "Backend unreachable" (#83)
 
 - The Alpha page called `/api/alpha/score-validation`, which had no Next.js proxy route, so every load 404'd and was mislabelled "Backend unreachable". Added the route.
