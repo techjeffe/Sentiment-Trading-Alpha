@@ -1,5 +1,10 @@
 # Release Notes
 
+## 🛠 Manual Close now releases shares held by open orders (#89)
+
+- Closing a position could fail with Alpaca `403 insufficient qty available … held_for_orders` when an open stop/bracket leg reserved all the shares (seen on SGI). Manual **Close** now handles exactly that error: it cancels the symbol's open orders, waits for the cancels, and retries once. Any other error is reported as before, with nothing cancelled.
+- If the retry still fails, the error says how many orders were cancelled and that the position may now be unprotected. The cancelled order IDs are stored on the logged close order. Automatic dispatch is unchanged.
+
 ## 🕒 Orders tab: Date / Time column first, newest on top (#87)
 
 - **Date / Time** (weekday, date, time) is now the first column instead of being at the far right of a scrolling table.

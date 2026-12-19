@@ -16,7 +16,7 @@ class _Broker:
     def __init__(self, result=None, exc=None):
         self._result, self._exc = result, exc
 
-    def close_position(self, symbol):
+    def close_position_releasing_orders(self, symbol):
         if self._exc:
             raise self._exc
         return self._result
@@ -56,3 +56,57 @@ def test_no_position_records_nothing(db, monkeypatch):
     resp = _close(db, _Broker({"message": "No open position", "already_closed": True}), monkeypatch)
     assert resp["pending"] is False
     assert db.query(AlpacaOrder).count() == 0
+
+
+# ── Issue #89: shares held by open orders ────────────────────────────────────
+import httpx
+
+from services.alpaca_broker import AlpacaBroker
+
+
+class _Resp:
+    def __init__(self, status, text="", payload=None):
+        self.status_code, self.text, self._p = status, text, payload
+        self.request = httpx.Request("DELETE", "http://x")
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise httpx.HTTPStatusError("err", request=self.request, response=self)
+
+    def json(self):
+        return self._p
+
+
+def _broker(monkeypatch, delete_responses, open_orders):
+    b = AlpacaBroker.__new__(AlpacaBroker)
+    b._base, b._headers, b.mode = "http://x", {}, "live"
+    deletes, cancelled = list(delete_responses), []
+    monkeypatch.setattr(httpx, "delete", lambda url, **kw: deletes.pop(0))
+    state = {"orders": list(open_orders)}
+    b._get = lambda path: list(state["orders"])
+    b.cancel_order = lambda oid: (cancelled.append(oid), state["orders"].clear())
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    return b, cancelled
+
+
+HELD = _Resp(403, '{"code":40310000,"held_for_orders":"0.01","message":"insufficient qty available"}')
+
+
+def test_held_shares_cancel_orders_then_retry(monkeypatch):
+    b, cancelled = _broker(monkeypatch, [HELD, _Resp(200, payload={"id": "c1", "side": "sell"})], [{"id": "stop1"}])
+    result = b.close_position_releasing_orders("sgi")
+    assert cancelled == ["stop1"] and result["released_order_ids"] == ["stop1"] and result["id"] == "c1"
+
+
+def test_other_403_is_not_retried_and_cancels_nothing(monkeypatch):
+    b, cancelled = _broker(monkeypatch, [_Resp(403, '{"message":"forbidden"}')], [{"id": "stop1"}])
+    with pytest.raises(httpx.HTTPStatusError):
+        b.close_position_releasing_orders("sgi")
+    assert cancelled == []
+
+
+def test_retry_failure_warns_position_may_be_unprotected(monkeypatch):
+    b, cancelled = _broker(monkeypatch, [HELD, HELD], [{"id": "stop1"}])
+    with pytest.raises(RuntimeError, match="unprotected"):
+        b.close_position_releasing_orders("sgi")
+    assert cancelled == ["stop1"]

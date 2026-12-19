@@ -254,6 +254,51 @@ class AlpacaBroker:
         r.raise_for_status()
         return r.json()
 
+    def close_position_releasing_orders(self, symbol: str, wait_seconds: float = 5.0) -> Dict[str, Any]:
+        """Close a position, cancelling the symbol's open orders first if they hold the shares.
+
+        Alpaca rejects DELETE /v2/positions/{symbol} with 403 ``held_for_orders`` when open
+        stop/bracket legs reserve the shares. Only on that specific error: cancel the
+        symbol's open orders, wait for the cancels to land, then retry once. The returned
+        dict gains ``released_order_ids`` so callers can log what was cancelled.
+        """
+        import time
+        symbol = symbol.upper()
+        try:
+            return self.close_position(symbol)
+        except httpx.HTTPStatusError as exc:
+            body = getattr(exc.response, "text", "") or ""
+            if exc.response is None or exc.response.status_code != 403 or "held_for_orders" not in body:
+                raise
+
+        open_orders = self._get(f"/v2/orders?status=open&symbols={quote(symbol, safe='')}&nested=true&limit=100")
+        ids = [o["id"] for o in (open_orders if isinstance(open_orders, list) else []) if o.get("id")]
+        for oid in ids:
+            try:
+                self.cancel_order(oid)
+            except Exception:
+                pass  # already filled/cancelled, or a leg cancelled with its parent
+
+        deadline = time.monotonic() + wait_seconds
+        while ids and time.monotonic() < deadline:
+            still = self._get(f"/v2/orders?status=open&symbols={quote(symbol, safe='')}&limit=100")
+            if not still:
+                break
+            time.sleep(0.5)
+
+        try:
+            result = self.close_position(symbol)
+        except Exception as exc:
+            resp = getattr(exc, "response", None)
+            detail = f"{resp.status_code} {resp.text}" if resp is not None else str(exc)
+            raise RuntimeError(
+                f"Cancelled {len(ids)} open order(s) on {symbol} but the close still failed: {detail}. "
+                "The position may now be unprotected."
+            ) from exc
+        if isinstance(result, dict):
+            result["released_order_ids"] = ids
+        return result
+
     def get_position(self, symbol: str) -> Dict[str, Any]:
         return self._get(f"/v2/positions/{symbol.upper()}")
 
