@@ -491,6 +491,54 @@ def migrate():
     except Exception as dl_exc:
         print(f"Decision log migration warning: {dl_exc}")
 
+    try:
+        with engine.connect() as _bf_conn:
+            _backfill_run_trigger_source(_bf_conn)
+    except Exception as bf_exc:
+        print(f"Run trigger_source backfill warning: {bf_exc}")
+
+
+def _backfill_run_trigger_source(conn):
+    """Tag legacy single-symbol Trade List analyses so they are not treated as portfolio runs.
+
+    Before trigger_source was persisted, Trade List per-ticker runs were stored as
+    ordinary portfolio runs.  Heuristic (idempotent, additive): a run with no
+    trigger_source, exactly one analyzed symbol, that symbol present in
+    trading_opportunities and not in the configured custom/tracked symbols.
+    """
+    import json
+    tables = {row[0] for row in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'")).fetchall()}
+    if "analysis_results" not in tables or "trading_opportunities" not in tables:
+        return
+    opp_symbols = {str(r[0]).upper() for r in conn.execute(text("SELECT symbol FROM trading_opportunities")).fetchall() if r[0]}
+    tracked: set = set()
+    if "app_config" in tables:
+        row = conn.execute(text("SELECT custom_symbols FROM app_config LIMIT 1")).fetchone()
+        try:
+            tracked = {str(x).upper() for x in json.loads(row[0] or "[]")} if row else set()
+        except Exception:
+            tracked = set()
+    rows = conn.execute(text(
+        "SELECT id, run_metadata FROM analysis_results "
+        "WHERE json_extract(run_metadata, '$.trigger_source') IS NULL "
+        "AND json_array_length(json_extract(run_metadata, '$.symbols')) = 1"
+    )).fetchall()
+    tagged = 0
+    for rid, raw in rows:
+        try:
+            meta = json.loads(raw) if isinstance(raw, str) else dict(raw or {})
+        except Exception:
+            continue
+        syms = meta.get("symbols") or []
+        sym = str(syms[0]).upper() if syms else ""
+        if sym and sym in opp_symbols and sym not in tracked:
+            meta["trigger_source"] = "trade_list"
+            conn.execute(text("UPDATE analysis_results SET run_metadata = :m WHERE id = :i"), {"m": json.dumps(meta), "i": rid})
+            tagged += 1
+    if tagged:
+        conn.commit()
+        print(f"Backfilled trigger_source=trade_list on {tagged} legacy single-ticker run(s)")
+
 
 if __name__ == "__main__":
     try:

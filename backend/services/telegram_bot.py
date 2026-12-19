@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 import requests
+from database.run_scope import portfolio_runs
 
 _POLL_TIMEOUT_SECS = 30     # Telegram long-poll window per request
 _ERROR_SLEEP_SECS  = 5      # back-off after network errors
@@ -196,7 +197,7 @@ def _handle_snapshot(token: str, chat_id: str) -> None:
     db = SessionLocal()
     try:
         latest_analysis = (
-            db.query(AnalysisResult)
+            portfolio_runs(db.query(AnalysisResult))
             .order_by(AnalysisResult.timestamp.desc(), AnalysisResult.id.desc())
             .first()
         )

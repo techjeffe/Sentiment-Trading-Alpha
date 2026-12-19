@@ -37,6 +37,7 @@ from services.app_config import (
     MIN_TRADE_RETENTION_DAYS,
     MAX_TRADE_RETENTION_DAYS,
 )
+from database.run_scope import portfolio_runs, ticker_runs
 
 
 class PersistenceService:
@@ -206,8 +207,15 @@ class PersistenceService:
         simply does not see them.
         """
         normalized_limit = max(1, min(100, int(keep_limit)))
+        # Retain portfolio and ticker-scoped runs independently so a batch of
+        # Trade List analyses can never evict the portfolio runs (and vice versa).
         stale_analyses = (
-            db.query(AnalysisResult)
+            portfolio_runs(db.query(AnalysisResult))
+            .order_by(AnalysisResult.timestamp.desc())
+            .offset(normalized_limit)
+            .all()
+        ) + (
+            ticker_runs(db.query(AnalysisResult))
             .order_by(AnalysisResult.timestamp.desc())
             .offset(normalized_limit)
             .all()
@@ -317,6 +325,7 @@ class PersistenceService:
                     "sharpe_ratio": response.backtest_results.sharpe_ratio if response.backtest_results else 0
                 } if response.backtest_results else None,
                 run_metadata={
+                    "trigger_source": trigger_source,
                     "symbols": response.symbols_analyzed,
                     "posts_scraped": response.posts_scraped,
                     "processing_time_ms": response.processing_time_ms,

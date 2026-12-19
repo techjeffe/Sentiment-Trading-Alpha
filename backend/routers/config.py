@@ -42,6 +42,7 @@ from services.secret_store import (
 )
 from services.openai_client import get_openai_status, list_openai_models
 from services.telegram_bot import verify_remote_control
+from database.run_scope import portfolio_runs
 
 
 router = APIRouter()
@@ -409,7 +410,7 @@ async def put_remote_snapshot_secrets(
         config = get_or_create_app_config(db)
 
         latest_analysis = (
-            db.query(AnalysisResult)
+            portfolio_runs(db.query(AnalysisResult))
             .order_by(AnalysisResult.timestamp.desc(), AnalysisResult.id.desc())
             .first()
         )
@@ -593,7 +594,7 @@ async def send_remote_snapshot_now(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     latest_analysis = (
-        db.query(AnalysisResult)
+        portfolio_runs(db.query(AnalysisResult))
         .order_by(AnalysisResult.timestamp.desc(), AnalysisResult.id.desc())
         .first()
     )

@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from database.models import AnalysisResult
+from database.run_scope import portfolio_runs
 
 
 class HysteresisService:
@@ -83,7 +84,7 @@ class HysteresisService:
             return None
 
         latest = (
-            db.query(AnalysisResult)
+            portfolio_runs(db.query(AnalysisResult))
             .order_by(AnalysisResult.timestamp.desc())
             .first()
         )
