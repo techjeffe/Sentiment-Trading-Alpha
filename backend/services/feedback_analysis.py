@@ -2,8 +2,10 @@
 Weekly Performance Feedback Analysis Service.
 
 Compares projected vs actual trade outcomes, identifies patterns,
-and suggests parameter adjustments. Results are presented to the user
-for approval — no automatic adjustments.
+and suggests parameter adjustments. Suggestion-type feedback is presented
+for the user to review; the one exception is the by_symbol entry-threshold
+auto-calibrator (entry_thresholds.by_symbol_auto), which adjusts per-symbol
+entry thresholds from trailing realized paper-trade results.
 
 Runs every Friday at 4pm CT (10pm UTC).
 """
@@ -12,6 +14,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
@@ -405,10 +408,124 @@ def should_run_analysis() -> bool:
     return True
 
 
+def compute_auto_by_symbol(symbol_stats: Dict[str, Dict[str, Any]], auto_cfg: Dict[str, Any],
+                           normal: float,
+                           current_map: Optional[Dict[str, float]] = None) -> Dict[str, float]:
+    """Pure calibration rule: per-symbol entry threshold from trailing trade stats.
+
+    symbol_stats: {symbol: {"trades": n, "total_pnl": x, "profit_factor": pf|None}}
+    current_map: the existing by_symbol overrides (hysteresis baseline).
+    Rules (only for symbols with >= min_trades closed trades in the window):
+      - negative edge (total_pnl <= 0 or profit_factor < 1) -> raise by step,
+        capped at max_threshold
+      - strong edge (profit_factor >= relax_profit_factor and total_pnl > 0)
+        -> step down toward the global normal threshold
+      - otherwise keep the current value (hysteresis in the middle band)
+    """
+    min_trades = int(auto_cfg.get("min_trades", 20))
+    step = float(auto_cfg.get("step", 0.05))
+    max_thr = float(auto_cfg.get("max_threshold", 0.65))
+    relax_pf = float(auto_cfg.get("relax_profit_factor", 1.25))
+    current = {str(k).upper(): float(v) for k, v in (current_map or {}).items()}
+    out: Dict[str, float] = {}
+    for sym, stats in symbol_stats.items():
+        sym = str(sym).upper()
+        cur = current.get(sym, normal)
+        if int(stats.get("trades", 0)) < min_trades:
+            if sym in current:
+                out[sym] = cur  # not enough evidence to relax; keep calibration
+            continue
+        pf = stats.get("profit_factor")
+        total = float(stats.get("total_pnl", 0.0) or 0.0)
+        if total <= 0 or (pf is not None and pf < 1.0):
+            new = min(max_thr, cur + step)
+        elif pf is not None and pf >= relax_pf and total > 0:
+            new = max(normal, cur - step)
+        else:
+            new = cur
+        if new > normal + 1e-9:
+            out[sym] = round(new, 4)
+        # at/below normal: drop the key so the global threshold applies
+    return out
+
+
+def update_symbol_entry_thresholds(db: Session, config_path: Optional[Path] = None) -> Dict[str, Any]:
+    """Recompute entry_thresholds.by_symbol from trailing closed paper trades.
+
+    Mutates the LOGIC singleton in place (the running server passes that same
+    dict object to SignalService, so changes take effect immediately) and
+    persists the new map to logic_config.json so restarts keep it.
+    """
+    from config.logic_loader import LOGIC
+    from database.models import PaperTrade
+
+    et = LOGIC.setdefault("entry_thresholds", {})
+    auto = et.get("by_symbol_auto") or {}
+    result: Dict[str, Any] = {"enabled": bool(auto.get("enabled", False)), "updated": {}, "removed": []}
+    if not result["enabled"]:
+        return result
+
+    window_days = int(auto.get("window_days", 90))
+    cutoff = datetime.now(timezone.utc) - timedelta(days=window_days)
+    rows = (
+        db.query(PaperTrade.underlying, PaperTrade.realized_pnl)
+        .filter(
+            PaperTrade.exited_at.isnot(None),
+            PaperTrade.exited_at >= cutoff,
+            PaperTrade.realized_pnl.isnot(None),
+        )
+        .all()
+    )
+    stats: Dict[str, Dict[str, Any]] = {}
+    for underlying, pnl in rows:
+        s = stats.setdefault(str(underlying).upper(), {"trades": 0, "wins_pnl": 0.0, "losses_pnl": 0.0, "total_pnl": 0.0})
+        pnl = float(pnl or 0.0)
+        s["trades"] += 1
+        s["total_pnl"] += pnl
+        if pnl > 0:
+            s["wins_pnl"] += pnl
+        else:
+            s["losses_pnl"] += abs(pnl)
+    for s in stats.values():
+        s["profit_factor"] = round(s["wins_pnl"] / s["losses_pnl"], 3) if s["losses_pnl"] > 0 else None
+
+    normal = float(et.get("normal", 0.42))
+    old_map = {str(k).upper(): float(v) for k, v in (et.get("by_symbol") or {}).items()}
+    new_map = compute_auto_by_symbol(stats, auto, normal, current_map=old_map)
+    result["updated"] = {sym: thr for sym, thr in new_map.items() if old_map.get(sym) != thr}
+    result["removed"] = sorted(set(old_map) - set(new_map))
+
+    et["by_symbol"] = new_map  # in-place mutation of the singleton -> live servers see it
+
+    # Persist for restarts. config_path override exists for tests.
+    path = Path(config_path) if config_path else _logic_config_path()
+    try:
+        with open(path, encoding="utf-8") as f:
+            file_cfg = json.load(f)
+        file_cfg.setdefault("entry_thresholds", {})["by_symbol"] = new_map
+        tmp = path.with_suffix(".json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(file_cfg, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        tmp.replace(path)
+    except OSError as exc:
+        print(f"[feedback] by_symbol auto-calibration persisted in memory but failed to write {path}: {exc}")
+    return result
+
+
+def _logic_config_path() -> Path:
+    return Path(__file__).resolve().parent.parent / "config" / "logic_config.json"
+
+
 def run_weekly_analysis(db: Session, request_id: str = "") -> Dict[str, Any]:
     """Run the full weekly feedback analysis pipeline."""
     feedback = analyze_trade_performance(db)
     if feedback["status"] == "success":
         log_feedback_to_decision_log(feedback, request_id)
         _set_last_run_timestamp(datetime.now(timezone.utc).isoformat())
+    try:
+        feedback["by_symbol_auto"] = update_symbol_entry_thresholds(db)
+    except Exception as exc:  # calibration must never break the feedback report
+        print(f"[feedback] by_symbol auto-calibration failed: {exc}")
+        feedback["by_symbol_auto"] = {"enabled": False, "error": str(exc)}
     return feedback
