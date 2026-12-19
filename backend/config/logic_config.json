@@ -31,7 +31,18 @@
     "keep_normal": 0.3,
     "keep_closed_market": 0.22,
     "hysteresis_max_post_delta": 5,
-    "hysteresis_max_sentiment_delta": 0.2
+    "hysteresis_max_sentiment_delta": 0.2,
+    "_comment_by_symbol": "Per-symbol absolute entry-threshold overrides (JSON-only for now, like opening_range). Seeded from realized P&L in decision_log.db / paper_trades: chronic negative-edge symbols must clear a stronger score before a NEW entry. keep_threshold stays global.",
+    "by_symbol": {
+      "SPCX": 0.5,
+      "AVGO": 0.5,
+      "NET": 0.5,
+      "ORCL": 0.45,
+      "NVDA": 0.45,
+      "QQQ": 0.45
+    },
+    "_comment_short_multiplier": "Asymmetric gate: a SHORT entry needs |directional_score| >= entry_threshold * short_multiplier. SHORTs have been net-negative in paper trading and flagged in 6 of 9 weekly feedback reports.",
+    "short_multiplier": 1.1
   },
   "continuous_entry": {
     "_comment": "Replaces the binary entry gate with a sigmoid curve. size_pct = min + (max - min) / (1 + exp(-steepness * (|score| - midpoint))). At |score|=midpoint the position is 50% of full size. Scores below skip_floor get 0% (skip entirely).",
