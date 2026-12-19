@@ -1,5 +1,9 @@
 # Release Notes
 
+## 🧯 Status checks no longer bill a random OpenRouter model (aion-labs/aion-2.0) (#105)
+
+- **Bug fixed:** the cloud status/Test Connection check verified your key by sending a real 1-token chat request to the *alphabetically first* model in the provider's catalog. On OpenRouter that is `aion-labs/aion-2.0`, so it showed up on your key even though the app never uses it. It also reported that model as the "active" one.
+- The probe now targets only your **configured model** (`openai_model`, or `OPENAI_MODEL`), is **skipped** if none is set, and its result is **cached** (10 min on success, 1 min on failure) so UI polling costs nothing. `active_model` now reports the configured model. Local-backend model listings no longer make chat calls at all (list only).
 ## 🔇 yfinance `Ticker.fast_info` DeprecationWarning removed (#103)
 
 - `get_realtime_quote` no longer uses the deprecated `Ticker.fast_info` (which logged a warning on every quote with yfinance 1.9). Last price, previous close and day range now come from daily history bars (same values: most recent regular session, previous close = the session before). The extended-hours 1-minute path is unchanged. The quote's `source` label is now `yfinance_daily_history` (was `yfinance_fast_info`); nothing in the codebase reads it.
