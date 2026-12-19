@@ -491,7 +491,10 @@ def update_symbol_entry_thresholds(db: Session, config_path: Optional[Path] = No
 
     normal = float(et.get("normal", 0.42))
     old_map = {str(k).upper(): float(v) for k, v in (et.get("by_symbol") or {}).items()}
-    new_map = compute_auto_by_symbol(stats, auto, normal, current_map=old_map)
+    # Merge, don't replace: symbols with no fresh evidence in the window keep
+    # their hand-seeded / prior-calibrated threshold instead of being wiped.
+    new_map = dict(old_map)
+    new_map.update(compute_auto_by_symbol(stats, auto, normal, current_map=old_map))
     result["updated"] = {sym: thr for sym, thr in new_map.items() if old_map.get(sym) != thr}
     result["removed"] = sorted(set(old_map) - set(new_map))
 

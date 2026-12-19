@@ -135,6 +135,29 @@ def test_update_symbol_entry_thresholds_end_to_end(db_session, tmp_path):
         _L["entry_thresholds"]["by_symbol"] = orig_map
 
 
+def test_symbols_without_fresh_evidence_keep_their_seeds(db_session, tmp_path):
+    """Regression: an empty 90d window must NOT wipe hand-seeded overrides."""
+    _seed_trades(db_session, "SPCX", 5, 2.0, 25, 20.0)  # only SPCX has fresh evidence
+    db_session.commit()
+    cfg_file = tmp_path / "logic_config.json"
+    cfg_file.write_text(json.dumps({"entry_thresholds": {"normal": 0.42, "by_symbol": {}, "by_symbol_auto": AUTO}}), encoding="utf-8")
+
+    orig_auto = _L["entry_thresholds"].get("by_symbol_auto")
+    orig_map = dict(_L["entry_thresholds"].get("by_symbol") or {})
+    _L["entry_thresholds"]["by_symbol_auto"] = AUTO
+    _L["entry_thresholds"]["by_symbol"] = {"QQQ": 0.45, "NVDA": 0.45}  # stale-evidence seeds
+    try:
+        result = update_symbol_entry_thresholds(db_session, config_path=cfg_file)
+        # Stale seeds survive; only the symbol with fresh evidence is calibrated.
+        assert _L["entry_thresholds"]["by_symbol"].get("QQQ") == 0.45
+        assert _L["entry_thresholds"]["by_symbol"].get("NVDA") == 0.45
+        assert _L["entry_thresholds"]["by_symbol"].get("SPCX") == pytest.approx(0.47)
+        assert result["removed"] == []
+    finally:
+        _L["entry_thresholds"]["by_symbol_auto"] = orig_auto
+        _L["entry_thresholds"]["by_symbol"] = orig_map
+
+
 def test_disabled_auto_is_noop(db_session, tmp_path):
     _seed_trades(db_session, "SPCX", 0, 0.0, 25, 25.0)
     db_session.commit()
