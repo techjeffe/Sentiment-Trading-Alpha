@@ -16,3 +16,11 @@ export function getBackendApiUrl(): string {
     const configuredUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
     return normalizeLoopbackUrl(configuredUrl || DEFAULT_BACKEND_API_URL);
 }
+
+/** Headers for server-side proxy calls to admin-protected backend routes. */
+export function adminHeaders(init?: HeadersInit): Headers {
+    const headers = new Headers(init);
+    const token = process.env.ADMIN_API_TOKEN;
+    if (token) headers.set("X-Admin-Token", token);
+    return headers;
+}

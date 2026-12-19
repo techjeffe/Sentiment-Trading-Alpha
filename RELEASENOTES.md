@@ -1,5 +1,11 @@
 # Release Notes
 
+## 🛠 Fix: Alpha Analytics "Backend unreachable" (#83)
+
+- The Alpha page called `/api/alpha/score-validation`, which had no Next.js proxy route, so every load 404'd and was mislabelled "Backend unreachable". Added the route.
+- All `/api/alpha/*` proxies now forward `X-Admin-Token` (new `adminHeaders()` in `lib/backend-api.ts`); previously they'd get 401 from the admin-protected backend.
+- The page now shows the real failure (status/detail) and reserves "Backend unreachable" for a genuine 503.
+
 ## 🎨 UI redesign 5/5: Admin grouped sections, explicit Save, live-change confirmation (#76)
 
 - **Grouped navigation** — Strategy (Risk Profile & Pipeline) · Models (Model & Provider Routing, now its own section) · Execution (Execution Controls, Execution Rules) · Data & System. Each page shows its real title and description instead of a generic "Configuration" header.
