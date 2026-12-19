@@ -3,6 +3,7 @@ Configuration API router.
 """
 
 import asyncio
+import os
 from typing import Any, Dict, List, Optional
 
 from services.audit_log import record_audit_event
@@ -39,7 +40,7 @@ from services.secret_store import (
     clear_cloud_api_key,
     get_cloud_api_key,
 )
-from services.openai_client import get_openai_status
+from services.openai_client import get_openai_status, list_openai_models
 from services.telegram_bot import verify_remote_control
 
 
@@ -62,7 +63,7 @@ def _fetch_models_from_backends(config, override_base_url: Optional[str] = None,
         override_provider: If provided, reads the API key for this provider.
             Used when the frontend user has changed provider but not yet saved.
     """
-    result: Dict[str, List[str]] = {"local_models": [], "cloud_models": []}
+    result: Dict[str, Any] = {"local_models": [], "cloud_models": [], "cloud_error": ""}
 
     # Determine the inference backend
     backend = str(getattr(config, "inference_backend", "ollama") or "ollama").strip().lower()
@@ -101,43 +102,24 @@ def _fetch_models_from_backends(config, override_base_url: Optional[str] = None,
         except Exception:
             result["local_models"] = []
 
-    # 2. Cloud models from OpenAI-compatible endpoint (only for 'openai' backend)
-    if backend == "openai":
-        def _resolve_base_url() -> str:
-            if override_base_url:
-                return override_base_url
-            return str(getattr(config, "openai_base_url", "https://api.openai.com/v1") or "https://api.openai.com/v1")
-
-        api_key = get_openai_api_key()
-        # Also try override_provider or the DB-stored cloud_provider
-        if override_provider and override_provider != "openai":
-            from services.secret_store import get_cloud_api_key
-            api_key = get_cloud_api_key(override_provider)
-        elif not api_key:
-            cloud_provider = str(getattr(config, "cloud_provider", "") or "").strip().lower()
-            if cloud_provider and cloud_provider != "openai":
-                from services.secret_store import get_cloud_api_key
-                api_key = get_cloud_api_key(cloud_provider)
-        if api_key:
-            try:
-                from services.openai_client import get_openai_status
-                base_url = _resolve_base_url()
-                status = get_openai_status(api_key=api_key, base_url=base_url, timeout=5)
-                result["cloud_models"] = status.get("available_models") or []
-            except Exception:
-                result["cloud_models"] = []
-        else:
-            # Also try env var fallback
-            import os
-            env_key = os.getenv("OPENAI_API_KEY", "").strip()
-            if env_key:
-                try:
-                    from services.openai_client import get_openai_status
-                    base_url = _resolve_base_url()
-                    status = get_openai_status(api_key=env_key, base_url=base_url, timeout=5)
-                    result["cloud_models"] = status.get("available_models") or []
-                except Exception:
-                    result["cloud_models"] = []
+    # 2. Cloud models: fetched whenever a key exists for the effective cloud
+    # provider, independent of the local inference backend (hybrid setups run
+    # Ollama locally while the cloud provider is configured for per-stage models).
+    provider = str(override_provider or getattr(config, "cloud_provider", "") or "openai").strip().lower()
+    api_key = get_cloud_api_key(provider)
+    if not api_key and provider == "openai":
+        api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if api_key:
+        base_url = str(
+            override_base_url
+            or getattr(config, "openai_base_url", "")
+            or "https://api.openai.com/v1"
+        )
+        listing = list_openai_models(api_key=api_key, base_url=base_url, timeout=5)
+        result["cloud_models"] = listing["models"]
+        if listing["error"]:
+            result["cloud_error"] = f"{provider}: {listing['error']}"
+            print(f"[config] cloud model list failed ({provider}): {listing['error']}")
 
     return result
 
@@ -168,6 +150,7 @@ async def get_config(
 
     payload["local_models"] = local_models
     payload["cloud_models"] = cloud_models
+    payload["cloud_error"] = model_info.get("cloud_error", "")
     # Legacy flat list for backward compat — merged with local: / cloud: prefix
     payload["available_models"] = _merge_models_with_label(local_models, cloud_models)
 
@@ -195,6 +178,7 @@ async def get_admin_models(
     return {
         "local_models": model_info["local_models"],
         "cloud_models": model_info["cloud_models"],
+        "cloud_error": model_info.get("cloud_error", ""),
         "available_models": _merge_models_with_label(model_info["local_models"], model_info["cloud_models"]),
     }
 

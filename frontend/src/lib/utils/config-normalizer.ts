@@ -152,6 +152,7 @@ export type AppConfig = {
     available_models: string[];
     local_models: string[];
     cloud_models: string[];
+    cloud_error?: string;
     last_analysis_started_at: string | null;
     last_analysis_completed_at: string | null;
     last_analysis_request_id: string | null;

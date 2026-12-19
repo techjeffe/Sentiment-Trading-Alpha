@@ -147,6 +147,10 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
         return null;
     }, [config.api_url, config.api_mode]);
 
+    // Provider we last auto-fetched for; stops the fetch effect from looping when a
+    // provider legitimately returns zero models (or an error).
+    const autoFetchedFor = useRef("");
+
     const fetchCloudModels = useCallback(async (showLoading = true) => {
         if (showLoading) setIsLoadingCloudModels(true);
         setCloudModelsError("");
@@ -161,21 +165,24 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
             const res = await fetch(`/api/admin/models${qs ? `?${qs}` : ""}`, { cache: "no-store" });
             if (!res.ok) {
                 const payload = await res.json().catch(() => ({}));
-                setCloudModelsError(payload?.error || "Failed to load cloud models");
+                setCloudModelsError(payload?.detail || payload?.error || `Failed to load cloud models (HTTP ${res.status})`);
                 return;
             }
             const payload = await res.json();
             const models = Array.isArray(payload.cloud_models) ? payload.cloud_models : [];
             setCloudModels(models);
             if (models.length === 0) {
-                setCloudModelsError("No cloud models available — check your API key and base URL.");
+                setCloudModelsError(
+                    payload.cloud_error
+                    || "No cloud models available — save an API key for this provider, then click ↻.",
+                );
             }
         } catch {
             setCloudModelsError("Network error loading cloud models");
         } finally {
             if (showLoading) setIsLoadingCloudModels(false);
         }
-    }, []);
+    }, [config.api_url, currentProvider]);
 
     // ── Auto-select best default model when cloud models load or provider changes ──
     const previousCloudModelsLength = useRef(0);
@@ -298,6 +305,7 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
             setCloudModels([]);
             setCloudModelsError("");
             setTestResult(null);
+            autoFetchedFor.current = "";
         }
     }, [config.api_mode]);
 
@@ -306,10 +314,11 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
     // the key may be stored in the OS keychain already from a previous
     // session even if the in-memory secrets flag hasn't loaded yet.
     useEffect(() => {
-        if (config.api_mode === "cloud" && cloudModels.length === 0 && !isLoadingCloudModels) {
-            void fetchCloudModels();
-        }
-    }, [config.api_mode, cloudModels.length, isLoadingCloudModels, fetchCloudModels]);
+        if (config.api_mode !== "cloud" || isLoadingCloudModels) return;
+        if (autoFetchedFor.current === currentProvider) return;
+        autoFetchedFor.current = currentProvider;
+        void fetchCloudModels();
+    }, [config.api_mode, currentProvider, isLoadingCloudModels, fetchCloudModels]);
 
     // ── Save API key ──────────────────────────────────────────────────
     const saveApiKey = async () => {
@@ -510,8 +519,12 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                 options.push({ value: m, label: `(cloud) ${m}` });
             }
         }
+        const saved = (config.openai_model || "").trim();
+        if (saved && !seen.has(saved)) {
+            options.unshift({ value: saved, label: `${saved} (saved)` });
+        }
         return options;
-    }, [config.local_models, cloudModels]);
+    }, [config.local_models, cloudModels, config.openai_model]);
 
     // ── Pick the best default model for the current cloud provider ────
     const providerDefaultModel = useMemo<string>(() => {
