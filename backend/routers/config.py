@@ -87,8 +87,8 @@ def _fetch_models_from_backends(config, override_base_url: Optional[str] = None,
                 base_url = override_base_url
             # omlx typically doesn't require a real API key
             api_key = get_openai_api_key() or "dummy"
-            status = get_openai_status(api_key=api_key, base_url=base_url, timeout=5)
-            result["local_models"] = status.get("available_models") or []
+            # List-only: a status probe would send a billable chat request.
+            result["local_models"] = list_openai_models(api_key=api_key, base_url=base_url, timeout=5).get("models") or []
         except Exception:
             result["local_models"] = []
     elif backend == "vllm":
@@ -98,8 +98,8 @@ def _fetch_models_from_backends(config, override_base_url: Optional[str] = None,
             if override_base_url:
                 base_url = override_base_url
             api_key = get_openai_api_key() or "dummy"
-            status = get_openai_status(api_key=api_key, base_url=base_url, timeout=5)
-            result["local_models"] = status.get("available_models") or []
+            # List-only: a status probe would send a billable chat request.
+            result["local_models"] = list_openai_models(api_key=api_key, base_url=base_url, timeout=5).get("models") or []
         except Exception:
             result["local_models"] = []
 
@@ -566,7 +566,7 @@ async def test_openai_connection(
         raise HTTPException(status_code=400, detail="No API key configured. Save an API key in the admin UI or set OPENAI_API_KEY.")
 
     try:
-        result = get_openai_status(api_key=api_key, base_url=base_url, timeout=timeout)
+        result = get_openai_status(api_key=api_key, base_url=base_url, timeout=timeout, model=str(payload.get("model") or getattr(config, "openai_model", "") or ""))
         return result
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
