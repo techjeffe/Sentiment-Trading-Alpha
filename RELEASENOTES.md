@@ -1,5 +1,9 @@
 # Release Notes
 
+## 🔇 yfinance `Ticker.fast_info` DeprecationWarning removed (#103)
+
+- `get_realtime_quote` no longer uses the deprecated `Ticker.fast_info` (which logged a warning on every quote with yfinance 1.9). Last price, previous close and day range now come from daily history bars (same values: most recent regular session, previous close = the session before). The extended-hours 1-minute path is unchanged. The quote's `source` label is now `yfinance_daily_history` (was `yfinance_fast_info`); nothing in the codebase reads it.
+
 ## 🎯 Trade List score now respects evidence age and the analysis verdict; Start Trading runs the engine (#99)
 
 - **Bug fixed:** INBX scored 70 with a Neutral/HOLD "stale, already priced" rationale, and TSN scored 70 with `UNRELATED` exposure, 5% confidence and HOLD. The rating counted evidence volume only: news was scored as a fixed 24h old whatever its age, and the analysis verdict never reached the score.
