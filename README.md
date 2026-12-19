@@ -297,8 +297,15 @@ When you click "Start Trading" on any symbol in your Trade List:
 2. ✅ **Downloads price history** — Gets historical data for backtesting
 3. ✅ **Generates search keywords** — Creates terms for sentiment analysis
 4. ✅ **Updates your list** — Moves the opportunity to "trading" status
+5. ✅ **Runs the trading engine immediately** — A background analysis of your full tracked set (trigger `start_trading`) produces the new symbol's first signal right away, instead of waiting for the next scheduled run. If another analysis is already running it is skipped and the symbol is picked up on the next run.
 
-**The result:** Symbols you add via "Start Trading" will immediately start being analyzed in the next sentiment analysis run!
+**The result:** The symbol is analyzed by the trading engine as soon as you click Start Trading.
+
+### What the Trade List score means:
+The 0–100 score is an **evidence rating**, then **gated by the analysis verdict**:
+- Evidence older than `trade_list_scoring.evidence_max_age_days` (news 7d, insider buys 30d, filings 14d) no longer counts as corroboration or catalyst, and fresh news carries its real age.
+- After an analysis, the rating is capped/scaled by what the analysis concluded: `UNRELATED` exposure caps at 20, a `HOLD` verdict caps at 40, and confidence under 35% halves it. A card can no longer sit at 70 while its rationale says "no catalyst".
+- All values live in `logic_config.json` → `trade_list_scoring`. Run with `VERBOSE=1` to see the evidence score, the gate applied and why.
 
 ### Trade List Features:
 - **Save Opportunities** — Keep track of symbols you want to monitor

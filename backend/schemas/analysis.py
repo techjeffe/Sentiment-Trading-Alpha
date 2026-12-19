@@ -33,6 +33,10 @@ class SentimentScore(BaseModel):
         description="Overall analysis confidence"
     )
     reasoning: str = Field(default="", description="LLM reasoning for the scores")
+    exposure_type: Optional[str] = Field(
+        default=None,
+        description="DIRECT / INDIRECT / BROAD / UNRELATED exposure of the symbol to the news (None if unknown)"
+    )
 
     model_config = {
         "json_schema_extra": {

@@ -1,5 +1,14 @@
 # Release Notes
 
+## 🎯 Trade List score now respects evidence age and the analysis verdict; Start Trading runs the engine (#99)
+
+- **Bug fixed:** INBX scored 70 with a Neutral/HOLD "stale, already priced" rationale, and TSN scored 70 with `UNRELATED` exposure, 5% confidence and HOLD. The rating counted evidence volume only: news was scored as a fixed 24h old whatever its age, and the analysis verdict never reached the score.
+- **Evidence age:** news/insider/filing evidence older than `trade_list_scoring.evidence_max_age_days` (7/30/14 days) no longer counts as corroboration or catalyst; fresh news carries its real age. All-stale evidence rates `all_stale_score` (15).
+- **Analysis gate:** after an analysis the rating is capped by `UNRELATED` (20) or `HOLD` (40) and halved below 35% confidence. All thresholds are in `logic_config.json` → `trade_list_scoring`; `VERBOSE=1` prints the evidence score, gate and reasons. Existing stored scores update the next time an item is analyzed.
+- `SentimentScore` gains an optional `exposure_type` (additive, no migration).
+- **Start Trading** now queues an immediate background engine run over the tracked set (`trigger_source=start_trading`) instead of waiting for the next scheduled run.
+- Tests: stale-evidence, gate (INBX/TSN cases) and Start Trading engine hand-off. README and REFERENCE updated.
+
 ## 🎨 UI/UX pass: Admin by task, one Live|Paper switch, Close all, held-shares badge, Needs attention (#97)
 
 - **Admin** is regrouped by task: Setup (Models & Providers, Symbols & Feeds) · Strategy (Risk Profile & Pipeline, Entry/Exit & Sizing Rules) · Safety & Live (Live Trading & Safety Limits) · Automation & Alerts. New **Find a setting** search (matches field names, e.g. "stop loss", "telegram"), **LIVE** badges on sections that can change real-money behaviour, and an amber **unsaved-changes count per section**. Section ids and Save/Discard/typed-`LIVE` behaviour are unchanged.

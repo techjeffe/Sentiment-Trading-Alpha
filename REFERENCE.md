@@ -320,6 +320,20 @@ The pipeline degrades gracefully — it falls back to sending all articles to St
 
 ---
 
+## Trade List Scoring
+
+The Trade List rating (`TradingOpportunity.score`, 0–100) is built in `routers/trade_list.py`:
+
+1. **Evidence composite** — `_rebuild_composite_score` feeds insider buys, SEC filings, a volume spike and matching news through `aggregate_signals` + `default_score` (`services/scoring/advanced_scorer.py`: catalyst base 50–65, social-only cap 50, insider size bonus up to +10).
+2. **Age filter** — evidence older than `trade_list_scoring.evidence_max_age_days` (`news` 7, `insider` 30, `filing` 14) is dropped before scoring; fresh news carries its real `post_age` (hours) instead of a fixed 24. Unknown age is not penalised. If evidence exists but all of it is stale the rating is `all_stale_score` (15).
+3. **Analysis gate** — `apply_analysis_gate` (after each analysis) uses the analysis's `exposure_type`, signal and confidence (`SentimentScore.exposure_type`, optional/additive): `UNRELATED` → cap `unrelated_cap` (20); else `HOLD` → cap `hold_cap` (40); confidence < `low_confidence_threshold` (0.35) → multiply by `low_confidence_multiplier` (0.5). Disable with `analysis_gate.enabled: false`.
+
+`VERBOSE=1` logs `evidence score → rating` with the gate reasons per symbol.
+
+**Start Trading** (`PUT /api/v1/trade-list/{id}/status` with `status: "trading"`) adds the symbol to `tracked_symbols`/`custom_symbols`, pulls price history, generates proxy terms, then queues a background engine run over the full tracked set (`trigger_source="start_trading"`, portfolio scope). The response includes `engine_analysis_queued`.
+
+---
+
 ## Position Sizing Detail
 
 The `paper_trade_amount` setting (default $100) is a **base amount, not a fixed trade size**. Each trade is sized by volatility: calmer assets get a bigger slice, wilder assets get a smaller one. Floor is $25, ceiling is $500.

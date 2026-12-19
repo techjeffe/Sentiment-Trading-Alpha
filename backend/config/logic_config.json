@@ -406,6 +406,22 @@
     "lookback_days": 7,
     "max_signals": 100
   },
+  "trade_list_scoring": {
+    "_comment": "Trade List 0-100 evidence rating. Evidence older than the max-age windows (days) stops counting as corroboration/catalyst. The analysis_gate then caps/scales the rating by the verdict of the analysis that just ran, so a HOLD / UNRELATED / low-confidence result can never sit at the top of the list on evidence volume alone.",
+    "evidence_max_age_days": {
+      "news": 7,
+      "insider": 30,
+      "filing": 14
+    },
+    "all_stale_score": 15,
+    "analysis_gate": {
+      "enabled": true,
+      "unrelated_cap": 20,
+      "hold_cap": 40,
+      "low_confidence_threshold": 0.35,
+      "low_confidence_multiplier": 0.5
+    }
+  },
   "data_retention": {
     "_comment": "How long to keep diferent data types in the database.",
     "scraped_articles_days": 30,
