@@ -5,6 +5,11 @@
 - Closing a position could fail with Alpaca `403 insufficient qty available … held_for_orders` when an open stop/bracket leg reserved all the shares (seen on SGI). Manual **Close** now handles exactly that error: it cancels the symbol's open orders, waits for the cancels, and retries once. Any other error is reported as before, with nothing cancelled.
 - If the retry still fails, the error says how many orders were cancelled and that the position may now be unprotected. The cancelled order IDs are stored on the logged close order. Automatic dispatch is unchanged.
 
+## 🕒 Orders tab: Date / Time column first, newest on top (#87)
+
+- **Date / Time** (weekday, date, time) is now the first column instead of being at the far right of a scrolling table.
+- Default sort is **newest first** with the arrow shown on the header, and the header line says "sorted by time, newest first". The sort key falls back to created time, so error/skipped rows without a submit time sort correctly instead of sinking to the bottom.
+
 ## 🧭 Discovery page folded into Trade List (#85)
 
 - **Removed `/discovery`** and its nav entry; `/discovery` now redirects to `/trade-list`. Trade List's **Discover new** already ran the same scan and auto-adds results.

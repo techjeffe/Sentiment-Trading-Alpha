@@ -875,9 +875,12 @@ function TradingPageContent() {
         status: (o) => o.status,
         fill: (o) => o.filled_avg_price,
         mode: (o) => o.trading_mode,
-        submitted: (o) => (o.submitted_at ? new Date(o.submitted_at).getTime() : null),
+        time: (o) => {
+            const t = o.submitted_at ?? o.created_at;
+            return t ? new Date(t).getTime() : null;
+        },
         filled: (o) => (o.filled_at ? new Date(o.filled_at).getTime() : null),
-    });
+    }, { key: "time", dir: "desc" }); // newest first by default; arrow on the header shows it
 
     // ── Top summary strip values ──────────────────────────────────────────────
     const stripMode: "paper" | "live" = preferredTrack === "alpaca_live" ? "live" : "paper";
@@ -1718,7 +1721,7 @@ function TradingPageContent() {
                                     {mode.toUpperCase()} {brokerOrderCounts[mode] ?? 0}
                                 </span>
                             ))}
-                            <span className="ml-auto text-xs text-slate-400">{alpacaOrders.length} orders</span>
+                            <span className="ml-auto text-xs text-slate-400">{alpacaOrders.length} orders{orderSort.sort?.key === "time" ? ` · sorted by time, ${orderSort.sort.dir === "desc" ? "newest" : "oldest"} first` : ""}</span>
                         </div>
                         {latestLiveOrderError && (
                             <div className="mx-5 mt-4 rounded-lg border border-amber-600/40 bg-amber-900/20 px-4 py-3 text-xs text-amber-200">
@@ -1738,6 +1741,7 @@ function TradingPageContent() {
                             <table className="w-full text-xs">
                                 <thead>
                                     <tr className="border-b border-white/6 text-xs uppercase tracking-wider text-slate-400">
+                                        <SortTh label="Date / Time" sortKey="time" sort={orderSort.sort} onToggle={orderSort.toggle} align="left" />
                                         <SortTh label="Symbol" sortKey="symbol" sort={orderSort.sort} onToggle={orderSort.toggle} align="left" />
                                         <SortTh label="Side" sortKey="side" sort={orderSort.sort} onToggle={orderSort.toggle} align="left" />
                                         <SortTh label="Notional / Qty" sortKey="amount" sort={orderSort.sort} onToggle={orderSort.toggle} align="right" />
@@ -1745,7 +1749,6 @@ function TradingPageContent() {
                                         <SortTh label="Status" sortKey="status" sort={orderSort.sort} onToggle={orderSort.toggle} align="left" />
                                         <SortTh label="Fill Price" sortKey="fill" sort={orderSort.sort} onToggle={orderSort.toggle} align="right" />
                                         <SortTh label="Mode" sortKey="mode" sort={orderSort.sort} onToggle={orderSort.toggle} align="left" />
-                                        <SortTh label="Submitted" sortKey="submitted" sort={orderSort.sort} onToggle={orderSort.toggle} align="left" />
                                         <SortTh label="Filled" sortKey="filled" sort={orderSort.sort} onToggle={orderSort.toggle} align="left" />
                                     </tr>
                                 </thead>
@@ -1763,6 +1766,7 @@ function TradingPageContent() {
                                                     : "text-slate-400";
                                         return (
                                             <tr key={order.id} className="border-b border-white/4 hover:bg-white/4 transition-colors">
+                                                <td className="px-4 py-3 text-slate-300 whitespace-nowrap">{fmtOrderTime(order.submitted_at ?? order.created_at)}</td>
                                                 <td className="px-4 py-3 font-semibold text-white">{order.symbol}</td>
                                                 <td className="px-4 py-3">
                                                     <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold border ${order.side === "buy"
@@ -1796,8 +1800,7 @@ function TradingPageContent() {
                                                         {order.trading_mode}
                                                     </span>
                                                 </td>
-                                                <td className="px-4 py-3 text-slate-400">{fmtOrderTime(order.submitted_at ?? order.created_at)}</td>
-                                                <td className="px-4 py-3 text-slate-400">{fmtOrderTime(order.filled_at)}</td>
+                                                <td className="px-4 py-3 text-slate-400 whitespace-nowrap">{fmtOrderTime(order.filled_at)}</td>
                                             </tr>
                                         );
                                     })}
