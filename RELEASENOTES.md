@@ -1,5 +1,11 @@
 # Release Notes
 
+## 🛠 Fix: Alpha Analytics "Backend unreachable" (#83)
+
+- The Alpha page called `/api/alpha/score-validation`, which had no Next.js proxy route, so every load 404'd and was mislabelled "Backend unreachable". Added the route.
+- All `/api/alpha/*` proxies now forward `X-Admin-Token` (new `adminHeaders()` in `lib/backend-api.ts`); previously they'd get 401 from the admin-protected backend.
+- The page now shows the real failure (status/detail) and reserves "Backend unreachable" for a genuine 503.
+
 ## 🔖 v1.1.0 — Manual close visibility on the Orders tab (#78)
 
 - **Version bumped to 1.1.0** (backend `__version__`, FastAPI app/health, frontend `package.json`, health route and page).
