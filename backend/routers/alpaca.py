@@ -183,6 +183,61 @@ async def get_alpaca_positions(
         raise HTTPException(status_code=502, detail=str(exc))
 
 
+CLOSE_ALL_CONFIRMATION = "CLOSE ALL"
+
+
+class CloseAllRequest(BaseModel):
+    mode: str
+    confirm: str = ""
+
+
+@router.post("/positions/close-all")
+async def close_all_alpaca_positions(
+    body: CloseAllRequest,
+    _admin: None = Depends(require_admin_token),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Liquidate every open position and cancel open orders on one Alpaca account.
+
+    Real-money action, so it is guarded server-side as well as in the UI: ``mode`` must be
+    given explicitly ("paper" or "live") and ``confirm`` must equal "CLOSE ALL".
+    Each closing order is logged in alpaca_orders like a single manual close.
+    """
+    if body.mode not in {"paper", "live"}:
+        raise HTTPException(status_code=422, detail="mode must be 'paper' or 'live'")
+    if body.confirm != CLOSE_ALL_CONFIRMATION:
+        raise HTTPException(status_code=400, detail=f'Type "{CLOSE_ALL_CONFIRMATION}" to confirm')
+    broker = get_broker_from_keychain(mode=body.mode)
+    if broker is None:
+        raise HTTPException(status_code=400, detail=f"Alpaca API keys not configured for {body.mode}")
+    try:
+        results = broker.close_all_positions(cancel_orders=True)
+    except Exception as exc:
+        detail = str(exc)
+        resp = getattr(exc, "response", None)
+        if resp is not None and (getattr(resp, "text", "") or "").strip():
+            detail = f"{resp.status_code} {resp.text.strip()}"
+        _record_alpaca_order_error(db, None, "sell", "ALL", None, f"Close-all failed: {detail}", broker.mode)
+        raise HTTPException(status_code=502, detail=detail)
+
+    closed, failed = [], []
+    for item in results:
+        sym = str(item.get("symbol") or "").upper()
+        order = item.get("body") if isinstance(item.get("body"), dict) else {}
+        if int(item.get("status") or 0) in range(200, 300) and order.get("id"):
+            _record_alpaca_order(
+                db, None, str(order.get("side") or "sell"), sym, None,
+                _to_float(order.get("qty")), order, broker.mode,
+                raw_context={"source": "manual_close_all"},
+            )
+            closed.append(sym)
+        else:
+            msg = order.get("message") if isinstance(order, dict) else None
+            _record_alpaca_order_error(db, None, "sell", sym or "ALL", None, f"Close-all failed for {sym}: {msg or item}", broker.mode)
+            failed.append({"symbol": sym, "message": msg or str(item.get("status"))})
+    return {"ok": not failed, "mode": broker.mode, "closed": closed, "failed": failed}
+
+
 @router.post("/positions/{symbol}/close")
 async def close_alpaca_position(
     symbol: str,

@@ -110,3 +110,50 @@ def test_retry_failure_warns_position_may_be_unprotected(monkeypatch):
     with pytest.raises(RuntimeError, match="unprotected"):
         b.close_position_releasing_orders("sgi")
     assert cancelled == ["stop1"]
+
+
+# ── Close all positions ─────────────────────────────────────────────────────
+class _AllBroker:
+    mode = "live"
+
+    def __init__(self, results=None, exc=None):
+        self.results, self.exc, self.called = results or [], exc, 0
+
+    def close_all_positions(self, cancel_orders=True):
+        self.called += 1
+        if self.exc:
+            raise self.exc
+        return self.results
+
+
+def _close_all(db, broker, monkeypatch, **body):
+    monkeypatch.setattr(alpaca_router, "get_broker_from_keychain", lambda mode=None: broker)
+    req = alpaca_router.CloseAllRequest(**body)
+    return asyncio.run(alpaca_router.close_all_alpaca_positions(req, _admin=None, db=db))
+
+
+def test_close_all_requires_typed_confirmation(db, monkeypatch):
+    broker = _AllBroker()
+    for body in ({"mode": "live"}, {"mode": "live", "confirm": "close all"}, {"mode": "live", "confirm": "yes"}):
+        with pytest.raises(HTTPException) as exc:
+            _close_all(db, broker, monkeypatch, **body)
+        assert exc.value.status_code == 400
+    assert broker.called == 0
+
+
+def test_close_all_requires_explicit_mode(db, monkeypatch):
+    broker = _AllBroker()
+    with pytest.raises(HTTPException) as exc:
+        _close_all(db, broker, monkeypatch, mode="", confirm="CLOSE ALL")
+    assert exc.value.status_code == 422 and broker.called == 0
+
+
+def test_close_all_logs_each_order_and_reports_failures(db, monkeypatch):
+    broker = _AllBroker([
+        {"symbol": "QQQ", "status": 200, "body": {"id": "o1", "side": "sell", "qty": "1", "status": "accepted"}},
+        {"symbol": "NOW", "status": 403, "body": {"message": "insufficient qty"}},
+    ])
+    resp = _close_all(db, broker, monkeypatch, mode="live", confirm="CLOSE ALL")
+    assert resp["ok"] is False and resp["closed"] == ["QQQ"] and resp["failed"][0]["symbol"] == "NOW"
+    rows = {r.symbol: r for r in db.query(AlpacaOrder).all()}
+    assert rows["QQQ"].status == "accepted" and rows["NOW"].status == "error"

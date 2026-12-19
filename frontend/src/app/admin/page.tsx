@@ -232,14 +232,52 @@ export default function AdminPage() {
                 pipeline: "Always runs Stage 1 entity mapping then Stage 2 reasoning. Requires both models to be set.",
             },
         ];
+    // Grouped by what the operator is trying to do (not by implementation).
     const sectionOptions = [
-        { group: "Strategy", value: "overview", label: "Risk Profile & Pipeline", description: "Risk profile, analysis depth, and pipeline mode." },
-        { group: "Models", value: "models", label: "Model & Provider Routing", description: "Which models run each stage, local vs. cloud, and API keys." },
-        { group: "Execution", value: "trading", label: "Execution Controls", description: "Session guardrails, Alpaca routing, and arming Live." },
-        { group: "Execution", value: "execution", label: "Execution Rules", description: "Regime throttle, overnight de-risk, cooldowns, and IC sizing." },
-        { group: "Data & System", value: "symbols", label: "Symbols + RSS", description: "Tracked symbols, custom names, and feed sources." },
-        { group: "Data & System", value: "system", label: "System / Telegram", description: "Auto-run, snapshots, remote control, and price-history status." },
+        { group: "Setup", value: "models", label: "Models & Providers", description: "Which models run each stage, local vs. cloud, and API keys.", live: false,
+          keywords: "model provider ollama openai cloud local vllm inference api key extraction reasoning backend url" },
+        { group: "Setup", value: "symbols", label: "Symbols & Feeds", description: "Tracked symbols, custom names, and news feed sources.", live: false,
+          keywords: "tracked symbols tickers rss feeds news sources aliases custom feed articles lookback" },
+        { group: "Strategy", value: "overview", label: "Risk Profile & Pipeline", description: "Risk profile, analysis depth, and pipeline mode.", live: true,
+          keywords: "risk profile conservative standard crazy analysis depth light normal detailed pipeline red team backtest web research parallel slots posts materiality entry threshold stop loss" },
+        { group: "Strategy", value: "execution", label: "Entry, Exit & Sizing Rules", description: "Regime throttle, overnight de-risk, cooldowns, take-profit and IC sizing.", live: true,
+          keywords: "regime throttle overnight de-risk cooldown ic sizing take profit execution rules vol volatility sizing hysteresis" },
+        { group: "Safety & Live", value: "trading", label: "Live Trading & Safety Limits", description: "Arm or disarm Live, order limits, session guardrails and trailing stops.", live: true,
+          keywords: "alpaca live paper arm disarm order size position limit exposure daily loss slippage order type extended hours overnight short selling trailing stop cooldown rebuy session consecutive losses" },
+        { group: "Automation & Alerts", value: "system", label: "Auto-run, Snapshots & Telegram", description: "Auto-run, snapshots, remote control, retention and price history.", live: false,
+          keywords: "auto run interval snapshot telegram remote control retention timezone price history ingestion" },
     ];
+
+    // Which section a config key is edited in (drives the per-section "changed" dot).
+    const KEY_SECTION: Record<string, string> = {
+        allow_extended_hours_trading: "trading", alpaca_allow_short_selling: "trading", alpaca_daily_loss_limit_usd: "trading",
+        alpaca_execution_mode: "trading", alpaca_fixed_order_size: "trading", alpaca_limit_slippage_pct: "trading",
+        alpaca_live_trade_amount_usd: "trading", alpaca_live_trading_enabled: "trading", alpaca_max_consecutive_losses: "trading",
+        alpaca_max_position_usd: "trading", alpaca_max_total_exposure_usd: "trading", alpaca_order_type: "trading",
+        alpaca_paper_trade_amount_usd: "trading", entry_confirmation_runs_required: "trading", hold_overnight: "trading",
+        paper_trade_amount: "trading", reentry_no_flip_minutes: "trading", same_day_no_rebuy_minutes: "trading",
+        trail_on_window_expiry: "trading", trailing_min_favorable_move_pct: "trading", trailing_warmup_minutes: "trading",
+        vol_sizing_portfolio_cap_usd: "trading",
+        execution_rules_json: "execution", take_profit_pct: "execution", continuous_entry_enabled: "execution",
+        accumulate_max_multiplier: "execution", accumulate_on_confirmation_enabled: "execution", hold_decay_enabled: "execution",
+        min_same_day_exit_edge_pct: "execution", reentry_cooldown_minutes: "execution", regime_adaptation_enabled: "execution",
+        risk_profile: "overview", risk_policy: "overview", entry_threshold: "overview", stop_loss_pct: "overview",
+        include_backtest: "overview", web_research_enabled: "overview", red_team_enabled: "overview", ollama_parallel_slots: "overview",
+        materiality_min_posts_delta: "overview", materiality_min_sentiment_delta: "overview",
+        api_mode: "models", cloud_models: "models", cloud_provider: "models", extraction_model: "models", inference_backend: "models",
+        local_models: "models", local_provider: "models", openai_model: "models", reasoning_model: "models",
+        ollama_url: "models", openai_base_url: "models", vllm_url: "models",
+        custom_symbols: "symbols", custom_rss_feed_labels: "symbols", custom_rss_feeds: "symbols", enabled_rss_feeds: "symbols",
+        lookback_days: "symbols", max_posts: "symbols", rss_article_detail_mode: "symbols", rss_article_limits: "symbols",
+        rss_articles_per_feed: "symbols", symbol_company_aliases: "symbols", symbol_prompt_overrides: "symbols",
+        symbol_proxy_terms: "symbols", tracked_symbols: "symbols",
+        auto_run_enabled: "system", auto_run_interval_minutes: "system", data_ingestion_interval_seconds: "system",
+        display_timezone: "system", remote_snapshot_enabled: "system", remote_snapshot_include_closed_trades: "system",
+        remote_snapshot_interval_minutes: "system", remote_snapshot_max_recommendations: "system", remote_snapshot_mode: "system",
+        remote_snapshot_send_on_position_change: "system", snapshot_retention_limit: "system",
+        telegram_remote_control_enabled: "system", trade_retention_days: "system",
+    };
+    const [sectionQuery, setSectionQuery] = useState("");
     const riskOptions: Array<{
         key: string;
         label: string;
@@ -322,6 +360,29 @@ export default function AdminPage() {
 
     const advancedOnlySections = new Set(["trading-logic", "rss", "prompts", "executions", "price-history"]);
     const visibleSectionOptions = sectionOptions;
+
+    const changedBySection = useMemo(() => {
+        const counts: Record<string, { total: number; live: number }> = {};
+        for (const k of changedKeys) {
+            const sec = KEY_SECTION[k];
+            if (!sec) continue;
+            const c = (counts[sec] ??= { total: 0, live: 0 });
+            c.total += 1;
+            if (LIVE_AFFECTING.test(k)) c.live += 1;
+        }
+        return counts;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [changedKeys]);
+
+    const searchResults = useMemo(() => {
+        const terms = sectionQuery.toLowerCase().split(/\s+/).filter(Boolean);
+        if (terms.length === 0) return [];
+        return sectionOptions.filter((o) => {
+            const hay = `${o.label} ${o.description} ${o.group} ${o.keywords}`.toLowerCase();
+            return terms.every((t) => hay.includes(t));
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [sectionQuery]);
 
     const handleSwitchToBasic = () => {
         if (hasAdvancedCustomizations) {
@@ -1063,6 +1124,33 @@ export default function AdminPage() {
             <div className="flex gap-8">
                 {/* Sidebar nav */}
                 <nav className="sticky top-36 self-start w-56 hidden md:block">
+                    <div className="mb-3">
+                        <input
+                            type="search"
+                            value={sectionQuery}
+                            onChange={(e) => setSectionQuery(e.target.value)}
+                            placeholder="Find a setting… (e.g. stop loss)"
+                            aria-label="Find a setting"
+                            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                        />
+                        {sectionQuery.trim() && (
+                            <div className="mt-1 rounded-lg border border-slate-700 bg-slate-900 p-1">
+                                {searchResults.length === 0 ? (
+                                    <p className="px-2 py-1.5 text-xs text-slate-400">No matching section</p>
+                                ) : searchResults.map((o) => (
+                                    <button
+                                        key={o.value}
+                                        type="button"
+                                        onClick={() => { selectSection(o.value); setSectionQuery(""); }}
+                                        className="block w-full rounded-md px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+                                    >
+                                        <span className="font-medium">{o.label}</span>
+                                        <span className="text-slate-500"> · {o.group}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </div>
                     <div className="space-y-1">
                         {visibleSectionOptions.map((opt, idx) => (
                             <div key={opt.value}>
@@ -1078,7 +1166,15 @@ export default function AdminPage() {
                                         }`}
                                     aria-current={selectedSection === opt.value ? "page" : undefined}
                                 >
-                                    <div className="font-medium">{opt.label}</div>
+                                    <div className="flex items-center gap-2 font-medium">
+                                        <span>{opt.label}</span>
+                                        {opt.live && <span className="rounded border border-rose-500/40 bg-rose-500/10 px-1 py-px text-[9px] font-bold uppercase tracking-wider text-rose-300" title="Settings here can change real-money behaviour">live</span>}
+                                        {changedBySection[opt.value]?.total ? (
+                                            <span className="ml-auto inline-flex items-center gap-1 text-[10px] font-semibold text-amber-300" title={`${changedBySection[opt.value].total} unsaved change(s)${changedBySection[opt.value].live ? `, ${changedBySection[opt.value].live} affect live` : ""}`}>
+                                                <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />{changedBySection[opt.value].total}
+                                            </span>
+                                        ) : null}
+                                    </div>
                                     <div className="text-xs text-slate-400 mt-0.5">{opt.description}</div>
                                 </button>
                             </div>
@@ -1122,7 +1218,7 @@ export default function AdminPage() {
                                     : "border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800"
                                     }`}
                             >
-                                {opt.label}
+                                {opt.label}{changedBySection[opt.value]?.total ? <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-amber-400" aria-label="unsaved changes" /> : null}
                             </button>
                         ))}
                     </div>

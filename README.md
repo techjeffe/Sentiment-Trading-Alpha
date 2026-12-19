@@ -201,6 +201,7 @@ All pages now share a consistent, persistent top-bar navigation shell. The globa
 No more hunting for pages or encountering orphaned routes — everything is discoverable from any page.
 
 ### Dashboard
+- **Needs attention** — one list of everything that wants a human: a tripped live circuit breaker, live dispatch errors (last 7 days), orphaned broker orders, live orders that failed in the last 24h, and Trade List items awaiting review. Each row links to where you fix it.
 - **Live News Feed** — See what the AI is reading in real-time
 - **Trade Signals** — Clear BUY/SELL/HOLD recommendations
 - **Confidence Levels** — HIGH, MEDIUM, or LOW confidence
@@ -211,11 +212,20 @@ No more hunting for pages or encountering orphaned routes — everything is disc
 - **News Sources** — Which articles influenced the decision
 - **Risk Metrics** — Understand the downside
 
+### Trading Page
+- **One LIVE | PAPER switch** — Live shows only your live Alpaca account (equity, positions, orders, history). Paper has a sub-choice between your Alpaca paper account and the internal strategy ledger. Nothing from the other side is mixed in.
+- **Equity chart with range** — 7D, 30D (default), 1Y or Max, with the open positions table directly underneath.
+- **Held shares badge** — a position marked **HELD** has shares reserved by open orders (usually a stop-loss or bracket leg). Closing it cancels those orders first, then sells.
+- **Close / Close all** — each row has **Close**. **Close all positions** (Live) cancels every open order and sells everything, behind a typed `CLOSE ALL` confirmation that is also enforced by the API.
+- **Orders tab** — newest first, with the date and time (your local time zone) in the first column. Manual closes, including failures with Alpaca's exact reason, are logged here.
+
 ### Paper Trading Simulator
 - **Fake money, real testing** — See how strategies would perform
 - **No risk** — Learn without losing money
 - **Track performance** — See if the AI's suggestions are working
 
+### Market Hours (23/5)
+Alpaca trades Sunday 8 PM ET to Friday 8 PM ET: overnight 8 PM–4 AM, pre-market 4–9:30 AM, regular 9:30 AM–4 PM, after-hours 4–8 PM. With **Allow extended hours trading** off (Admin → Live Trading & Safety Limits) the app only trades 9:30 AM–4:00 PM ET; with it on, pre-market, after-hours and overnight are tradeable and overnight orders go out as limit orders. Market holidays are not modelled yet. Details in [REFERENCE.md](REFERENCE.md#market-sessions-alpaca-235).
 ---
 
 ## 📊 Alpha Analytics (/alpha)
@@ -331,9 +341,18 @@ Everything is configured through a friendly **Admin Web Interface** — no codin
 **Optional Sources** (require API credentials):
 - **Reddit**: 17 subreddits for stock mentions (requires Reddit API credentials)
 
+### How the Admin page is organised
+Settings are grouped by what you are trying to do:
+- **Setup** — Models & Providers; Symbols & Feeds
+- **Strategy** — Risk Profile & Pipeline; Entry, Exit & Sizing Rules
+- **Safety & Live** — Live Trading & Safety Limits (arming Live, order and loss limits, session guardrails)
+- **Automation & Alerts** — Auto-run, Snapshots & Telegram
+
+Use the **Find a setting** box (for example "stop loss" or "telegram") to jump to the right section. Sections marked **LIVE** can change real-money behaviour. An amber dot with a number shows how many unsaved changes a section has. Changes stay on the page until you press **Save changes**; saving a live-affecting change while Live is armed asks you to type `LIVE`.
+
 ### How to Access Admin:
 1. Start the app
-2. Click the "Admin" link in the dashboard
+2. Click the "Admin" link in the top navigation
 3. (Optional) Set a password for security
 
 ---

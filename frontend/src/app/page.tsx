@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { NeedsAttention } from "@/components/NeedsAttention";
 import { useState, useEffect, useRef, useCallback, useMemo, Fragment } from "react";
 import { Activity, WifiOff, ArrowRight, TrendingUp, TrendingDown, Minus, Clock, SlidersHorizontal, X } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -757,6 +758,8 @@ export default function Home() {
                 </div>
             }
         >
+            <NeedsAttention />
+
             {/* ── Market prices strip ── */}
             <div className="flex gap-3 overflow-x-auto pb-1">
                 {prices ? (

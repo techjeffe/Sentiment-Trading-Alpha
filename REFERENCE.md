@@ -118,6 +118,28 @@ Returns whether Ollama is reachable and the active served model.
 
 ---
 
+### `POST /api/v1/alpaca/positions/{symbol}/close`
+
+Manually close one Alpaca position (`?mode=paper|live`). The closing order is written to `alpaca_orders` (so it shows on Trading → Orders and is polled to fill); failures are logged with Alpaca's response body. If Alpaca answers `403 … held_for_orders` (shares reserved by open stop/bracket orders), the endpoint cancels that symbol's open orders, waits up to 5 s, and retries once. If the retry fails the error states how many orders were cancelled and that the position may be unprotected. Response: `{"ok": true, "pending": <bool>, "result": {...}}`.
+
+### `POST /api/v1/alpaca/positions/close-all`
+
+Liquidate every position on one account and cancel all its open orders (`DELETE /v2/positions?cancel_orders=true`). Body: `{"mode": "paper" | "live", "confirm": "CLOSE ALL"}`. `mode` is mandatory and `confirm` must equal `CLOSE ALL` exactly, otherwise `422` / `400` and nothing is sent to Alpaca. Each accepted closing order is logged; per-symbol failures are logged as errors and returned in `failed`. Response: `{"ok", "mode", "closed": [symbols], "failed": [{"symbol","message"}]}`.
+
+## Market Sessions (Alpaca 23/5)
+
+Single source of truth: `backend/services/market_hours.py`, used by both `paper_trading.market_status()` and `alpaca_broker._is_extended_hours_now()`.
+
+| Session (ET) | Window | Tradeable when |
+|---|---|---|
+| Overnight | 20:00 → 04:00 (starts Sun 20:00, ends Fri 20:00) | extended hours enabled; **limit orders only** |
+| Pre-market | 04:00 → 09:30 | extended hours enabled |
+| Regular | 09:30 → 16:00 | always |
+| After-hours | 16:00 → 20:00 | extended hours enabled |
+| Closed | Fri 20:00 → Sun 20:00 | never |
+
+`allow_extended_hours_trading` (Admin → Live Trading & Safety Limits) gates every non-regular session, on weekdays and for the Sunday-evening start. Since Dec 6 2026 five NMS exchanges (Nasdaq, Cboe EDGX, NYSE Arca, MEMX, 24X) join the overnight session from 21:00; the exchanges pause 20:00–21:00 while the overnight ATSs stay open. Overnight orders require `extended_hours=true` with a limit price (the existing extended-hours path in `place_order`) and `day`/`gtc` time in force; day orders are cancelled at 20:00. Not modelled: market holidays (Alpaca has no overnight session the evening before a full holiday).
+
 ## Domain Cookies (Paywalled Sites)
 
 Some RSS sources (e.g. New York Times) are paywalled — Trafilatura extracts only the short RSS blurb instead of the full article. If you have a personal subscription you can inject your login cookies so the scraper fetches the full text.

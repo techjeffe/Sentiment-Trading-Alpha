@@ -254,6 +254,22 @@ class AlpacaBroker:
         r.raise_for_status()
         return r.json()
 
+    def close_all_positions(self, cancel_orders: bool = True) -> List[Dict[str, Any]]:
+        """Liquidate every open position (DELETE /v2/positions).
+
+        With ``cancel_orders`` Alpaca cancels all open orders first, which frees shares
+        held by stop/bracket legs. Returns Alpaca's per-symbol results
+        (``[{"symbol", "status", "body"}, ...]``; 207 multi-status).
+        """
+        flag = "true" if cancel_orders else "false"
+        r = httpx.delete(self._base + f"/v2/positions?cancel_orders={flag}", headers=self._headers, timeout=30)
+        r.raise_for_status()
+        try:
+            data = r.json()
+        except Exception:
+            return []
+        return data if isinstance(data, list) else []
+
     def close_position_releasing_orders(self, symbol: str, wait_seconds: float = 5.0) -> Dict[str, Any]:
         """Close a position, cancelling the symbol's open orders first if they hold the shares.
 
