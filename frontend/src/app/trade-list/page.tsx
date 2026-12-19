@@ -1,11 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Trash2, TrendingUp, TrendingDown, FileText, BarChart2, RefreshCw, Info } from "lucide-react";
+import { Trash2, FileText, BarChart2, RefreshCw, Search, X, RotateCw } from "lucide-react";
 import { SourceDetailModal } from "./components/SourceDetailModal";
 import { PageShell } from "@/components/PageShell";
+import { useSort, SortTh } from "@/components/trading/sortable";
+import { useDebugMode } from "@/lib/useDebugMode";
+import { parseReasoning } from "./parse";
 
 interface TradingOpportunity {
   id: number;
@@ -51,6 +54,29 @@ export default function TradeListPage() {
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const [analyzingAll, setAnalyzingAll] = useState(false);
   const [analyzeAllNote, setAnalyzeAllNote] = useState<string | null>(null);
+  const [selected, setSelected] = useState<TradingOpportunity | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [search, setSearch] = useState("");
+  const [toast, setToast] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
+  const [debugMode] = useDebugMode();
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Keep the open drawer in sync with refreshed data; close it if the row disappeared.
+  useEffect(() => {
+    setSelected((cur) => (cur ? opportunities.find((o) => o.id === cur.id) ?? null : cur));
+  }, [opportunities]);
+  useEffect(() => { setConfirmRemove(false); }, [selected?.id]);
+  useEffect(() => {
+    if (!selected) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setSelected(null); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [selected]);
 
   // Human-readable labels for signal sources, shown inline so users don't
   // have to open the source modal to understand what drove the score.
@@ -132,7 +158,7 @@ export default function TradeListPage() {
       const data = await response.json();
       // Refresh the list so newly auto-added opportunities appear immediately.
       await fetchTradeList();
-      alert(`🔍 Discovery complete: ${data.opportunities_found} opportunities found`);
+      setToast({ kind: "ok", msg: `Discovery complete: ${data.opportunities_found} opportunities found` });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Discovery failed");
     } finally {
@@ -141,23 +167,14 @@ export default function TradeListPage() {
   };
 
   const removeFromTradeList = async (opportunityId: number, symbol: string) => {
-    if (!confirm(`Remove ${symbol} from trade list?`)) {
-      return;
-    }
-    
     try {
-      const response = await fetch(`/api/v1/trade-list/${opportunityId}`, {
-        method: 'DELETE'
-      });
-      
-      if (!response.ok) {
-        throw new Error(`API error: ${response.status}`);
-      }
-      
-      alert(`✅ ${symbol} removed from trade list`);
+      const response = await fetch(`/api/v1/trade-list/${opportunityId}`, { method: 'DELETE' });
+      if (!response.ok) throw new Error(`API error: ${response.status}`);
+      setToast({ kind: "ok", msg: `${symbol} removed from the trade list` });
+      setSelected(null);
       fetchTradeList();
     } catch (err) {
-      alert(`Error: ${err instanceof Error ? err.message : 'Failed to remove'}`);
+      setToast({ kind: "err", msg: err instanceof Error ? err.message : 'Failed to remove' });
     }
   };
 
@@ -168,15 +185,11 @@ export default function TradeListPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: newStatus }),
       });
-      
-      if (!response.ok) {
-        throw new Error(`API error: ${response.status}`);
-      }
-      
-      alert(`✅ ${symbol} status updated to ${newStatus}`);
+      if (!response.ok) throw new Error(`API error: ${response.status}`);
+      setToast({ kind: "ok", msg: `${symbol} moved to ${newStatus}` });
       fetchTradeList();
     } catch (err) {
-      alert(`Error: ${err instanceof Error ? err.message : 'Failed to update status'}`);
+      setToast({ kind: "err", msg: err instanceof Error ? err.message : 'Failed to update status' });
     }
   };
 
@@ -223,21 +236,8 @@ export default function TradeListPage() {
     }
   };
 
-  const getScoreColor = (score: number) => {
-    if (score >= 70) return "text-green-400 bg-green-500/20 border-green-500/50";
-    if (score >= 50) return "text-blue-400 bg-blue-500/20 border-blue-500/50";
-    if (score >= 30) return "text-yellow-400 bg-yellow-500/20 border-yellow-500/50";
-    return "text-red-400 bg-red-500/20 border-red-500/50";
-  };
-
-  // Insider buy-size tier colors (mirrors the scorer's +2/+5/+7/+10 tiers).
-  const insiderTierColor = (v: number) => {
-    if (v > 5_000_000) return "text-emerald-300 bg-emerald-500/20 border-emerald-500/50";
-    if (v > 1_000_000) return "text-green-300 bg-green-500/20 border-green-500/50";
-    if (v > 500_000) return "text-blue-300 bg-blue-500/20 border-blue-500/50";
-    if (v > 100_000) return "text-slate-300 bg-slate-500/20 border-slate-500/50";
-    return "text-slate-400 bg-slate-800/60 border-slate-700/50";
-  };
+  const scoreTone = (score: number) =>
+    score >= 70 ? "bg-green-500" : score >= 50 ? "bg-blue-500" : score >= 30 ? "bg-yellow-500" : "bg-red-500";
 
   const formatMoney = (v: number) => {
     if (v >= 1_000_000) return `$${(v / 1_000_000).toFixed(2)}M`;
@@ -245,323 +245,330 @@ export default function TradeListPage() {
     return `$${v.toFixed(0)}`;
   };
 
+  const fmtWhen = (iso: string | null) => (iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
+
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return opportunities;
+    return opportunities.filter((o) =>
+      o.symbol.toLowerCase().includes(q) || (o.company_name ?? "").toLowerCase().includes(q) || o.sources.some((s) => sourceLabel(s).toLowerCase().includes(q)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opportunities, search]);
+
+  const tableSort = useSort(visible, {
+    score: (o) => o.score,
+    ticker: (o) => o.symbol,
+    company: (o) => o.company_name,
+    sources: (o) => o.source_count,
+    status: (o) => o.status,
+    confidence: (o) => parseReasoning(o.reasoning).confidencePct,
+    when: (o) => new Date(o.analyzed_at ?? o.added_at).getTime(),
+  }, { key: "score", dir: "desc" });
+
+  const statusPill = (status: string) =>
+    status === "watchlist" ? "bg-slate-600/30 text-slate-200"
+      : status === "trading" ? "bg-green-500/20 text-green-300" : "bg-gray-500/20 text-gray-300";
+
+  const sel = selected;
+  const selParsed = sel ? parseReasoning(sel.reasoning) : null;
+
   return (
     <PageShell
-      title="Trade List & Watchlist"
+      title="Trade List"
       icon={<BarChart2 size={20} className="text-blue-400" />}
-      subtitle="Track and manage discovered trading opportunities"
+      subtitle="Opportunities discovered from news and filings — review, analyze, then start trading or dismiss"
       actions={
         <>
           {newCount > 0 && (
-            <span className="px-3 py-1 bg-green-500 text-white text-xs font-bold rounded-full animate-pulse">
-              {newCount} NEW
-            </span>
+            <span className="px-3 py-1 bg-green-500 text-white text-xs font-bold rounded-full">{newCount} new</span>
           )}
-            <button
-              onClick={runAnalyzeAll}
-              disabled={analyzingAll}
-              className="bg-purple-600 hover:bg-purple-700 disabled:opacity-60 disabled:cursor-not-allowed text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2"
-              title="Run full sentiment analysis on all watchlist and trading opportunities in the background"
-            >
-              {analyzingAll ? "⏳ Starting…" : "🔬 Analyze All"}
-            </button>
-            <button
-              onClick={runDiscovery}
-              disabled={discovering}
-              className="bg-green-600 hover:bg-green-700 disabled:opacity-60 disabled:cursor-not-allowed text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2"
-              title="Run discovery to find new trading opportunities"
-            >
-              {discovering ? "⏳ Discovering…" : "🔍 Discover New"}
-            </button>
+          <button
+            onClick={runAnalyzeAll}
+            disabled={analyzingAll}
+            className="border border-slate-600 hover:bg-slate-800 disabled:opacity-60 text-slate-100 px-4 py-2 rounded-lg text-sm font-medium transition-colors"
+            title="Run full sentiment analysis on all watchlist and trading opportunities in the background"
+          >
+            {analyzingAll ? "Starting…" : "Analyze all"}
+          </button>
+          <button
+            onClick={runDiscovery}
+            disabled={discovering}
+            className="bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white px-4 py-2 rounded-lg text-sm font-bold transition-colors"
+            title="Run discovery to find new trading opportunities"
+          >
+            {discovering ? "Discovering…" : "Discover new"}
+          </button>
         </>
       }
     >
-      <div>
-        <div className="mb-8">
-          {/* Info Box */}
-          <div className="bg-blue-500/10 border border-blue-500/30 rounded-lg p-4 flex items-start gap-3">
-            <Info size={20} className="text-blue-400 mt-0.5 shrink-0" />
-            <div className="text-sm text-blue-300">
-              <p className="font-semibold mb-1">What is the Trade List?</p>
-              <p>This list is <strong>automatically populated</strong> with new trading opportunities discovered from news analysis. The system scans recent news articles, extracts mentioned tickers, and adds high-scoring opportunities here automatically.</p>
-              <p className="mt-2">You can also manually add tickers, or remove/add them to your personal watchlist. This is separate from "Tracked Symbols" in Admin settings (which controls ongoing sentiment monitoring).</p>
-            </div>
-          </div>
+      {/* Collapsible orientation for new users */}
+      <details className="card-secondary text-sm text-slate-300" open={false}>
+        <summary className="cursor-pointer font-medium text-slate-100">What is the Trade List?</summary>
+        <div className="mt-2 space-y-1.5 text-slate-300">
+          <p>It is <strong>automatically populated</strong> with opportunities found by scanning recent news and filings for mentioned tickers; high-scoring ones land here.</p>
+          <p>Select any row to read the full rationale and act on it. This list is separate from <em>Tracked Symbols</em> in Admin, which controls ongoing sentiment monitoring — <em>Start Trading</em> adds a symbol there.</p>
         </div>
+      </details>
 
-        {/* Summary Stats */}
+      {/* Summary + filters in one flat toolbar */}
+      <section className="card-secondary space-y-3">
         {summary && (
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
-            <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-              <div className="text-2xl font-bold text-white">
-                {summary.total_opportunities}
-              </div>
-              <div className="text-sm text-slate-400">Total Opportunities</div>
-            </div>
-            
-            <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-              <div className="text-2xl font-bold text-blue-400">
-                {summary.status_counts?.watchlist || 0}
-              </div>
-              <div className="text-sm text-slate-400">In Watchlist</div>
-            </div>
-            
-            <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-              <div className="text-2xl font-bold text-green-400">
-                {summary.status_counts?.trading || 0}
-              </div>
-              <div className="text-sm text-slate-400">Active Trades</div>
-            </div>
-            
-            <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-              <div className="text-2xl font-bold text-purple-400">
-                {summary.average_score?.toFixed(1) || 0}
-              </div>
-              <div className="text-sm text-slate-400">Avg Score</div>
-            </div>
-          </div>
+          <dl className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
+            <div><dt className="label-caps">Total</dt><dd className="text-lg font-bold text-white num">{summary.total_opportunities}</dd></div>
+            <div><dt className="label-caps">Watchlist</dt><dd className="text-lg font-bold text-blue-300 num">{summary.status_counts?.watchlist || 0}</dd></div>
+            <div><dt className="label-caps">Trading</dt><dd className="text-lg font-bold text-green-300 num">{summary.status_counts?.trading || 0}</dd></div>
+            <div><dt className="label-caps">Avg score</dt><dd className="text-lg font-bold text-purple-300 num">{summary.average_score?.toFixed(1) || 0}</dd></div>
+          </dl>
         )}
-
-        {/* Filters */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 mb-8">
-          <div className="flex items-center gap-4 flex-wrap">
-            <div>
-              <label className="block text-sm font-medium text-slate-300 mb-1">
-                Status Filter
-              </label>
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="bg-slate-800 border border-slate-700 rounded-md px-3 py-2 text-white focus:border-blue-500 focus:outline-none"
+        <div className="flex items-end gap-3 flex-wrap">
+          <div role="tablist" aria-label="Status" className="flex items-center gap-1 rounded-lg bg-slate-800/60 border border-slate-700/50 p-1">
+            {([["watchlist", "Watchlist"], ["trading", "Trading"], ["closed", "Closed"]] as const).map(([id, label]) => (
+              <button
+                key={id}
+                role="tab"
+                aria-selected={statusFilter === id}
+                onClick={() => setStatusFilter(id)}
+                className={`px-3 py-1.5 rounded-md text-sm font-medium ${statusFilter === id ? "bg-slate-700 text-white" : "text-slate-400 hover:text-slate-200"}`}
               >
-                <option value="watchlist">Watchlist</option>
-                <option value="trading">Trading</option>
-                <option value="closed">Closed</option>
-              </select>
-            </div>
-            
-            <div>
-              <label className="block text-sm font-medium text-slate-300 mb-1">
-                Min Score
-              </label>
+                {label}
+              </button>
+            ))}
+          </div>
+          <label className="flex flex-col text-xs text-slate-400 gap-1">
+            Min score
+            <input
+              type="number" min={0} max={100} value={minScore}
+              onChange={(e) => setMinScore(Number(e.target.value))}
+              className="bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5 w-24 text-sm text-white focus:border-blue-500 focus:outline-none"
+            />
+          </label>
+          <label className="flex flex-col text-xs text-slate-400 gap-1 flex-1 min-w-[12rem]">
+            Search
+            <span className="relative">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
               <input
-                type="number"
-                value={minScore}
-                onChange={(e) => setMinScore(Number(e.target.value))}
-                className="bg-slate-800 border border-slate-700 rounded-md px-3 py-2 w-24 text-white focus:border-blue-500 focus:outline-none"
-                min={0}
-                max={100}
+                value={search} onChange={(e) => setSearch(e.target.value)}
+                placeholder="Ticker, company or source"
+                className="w-full bg-slate-800 border border-slate-700 rounded-md pl-9 pr-3 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none"
               />
-            </div>
-            
-            <button
-              onClick={fetchTradeList}
-              className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 mt-6 transition-colors"
-            >
-              🔄 Refresh
-            </button>
-          </div>
+            </span>
+          </label>
+          <button onClick={fetchTradeList} className="flex items-center gap-1.5 border border-slate-600 hover:bg-slate-800 text-slate-200 px-3 py-1.5 rounded-md text-sm" title="Refresh">
+            <RefreshCw size={14} className={loading ? "animate-spin" : ""} /> Refresh
+          </button>
         </div>
+      </section>
 
-        {/* Error */}
-        {error && (
-          <div className="bg-red-500/10 border border-red-500/50 text-red-400 px-4 py-3 rounded-lg mb-8">
-            Error: {error}
-          </div>
-        )}
+      {error && <div className="bg-red-500/10 border border-red-500/50 text-red-300 px-4 py-3 rounded-lg">Error: {error}</div>}
+      {analyzeError && <div className="bg-red-500/10 border border-red-500/50 text-red-300 px-4 py-3 rounded-lg">Analysis error: {analyzeError}</div>}
+      {analyzeAllNote && <div className="bg-purple-500/10 border border-purple-500/30 text-purple-200 px-4 py-3 rounded-lg">{analyzeAllNote}</div>}
 
-        {analyzeError && (
-          <div className="bg-red-500/10 border border-red-500/50 text-red-400 px-4 py-3 rounded-lg mb-8">
-            Analysis error: {analyzeError}
-          </div>
-        )}
-
-        {analyzeAllNote && (
-          <div className="bg-purple-500/10 border border-purple-500/30 text-purple-300 px-4 py-3 rounded-lg mb-8">
-            {analyzeAllNote}
-          </div>
-        )}
-
-        {/* Loading */}
-        {loading && (
-          <div className="text-center py-12">
-            <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div>
-            <p className="mt-2 text-slate-400">Loading trade list...</p>
-          </div>
-        )}
-
-        {/* Opportunities List */}
-        {!loading && (
-          <>
-            {opportunities.length > 0 ? (
-              <div className="space-y-4">
-                <h2 className="text-xl font-semibold text-white">
-                  {statusFilter === "watchlist" ? "Watchlist" : 
-                   statusFilter === "trading" ? "Active Trades" : "Closed Trades"}
-                  <span className="text-sm font-normal text-slate-400 ml-2">
-                    {opportunities.length} opportunities
-                  </span>
-                </h2>
-                
-                {opportunities.map((opp) => (
-                  <div key={opp.id} className="bg-slate-900 border border-slate-800 rounded-xl p-6 hover:border-slate-700 transition-colors">
-                    <div className="flex items-start justify-between">
-                      <div className="flex-1">
-                        <div className="flex items-center gap-3 mb-1">
-                          <h3 className="text-xl font-bold text-white">
-                            {opp.symbol}
-                          </h3>
-                          {isNew(opp.added_at) && (
-                            <span className="px-2 py-1 bg-green-500 text-white text-xs font-bold rounded animate-pulse">
-                              NEW
-                            </span>
-                          )}
-                          <span className={`px-3 py-1 rounded-full text-sm font-bold border ${getScoreColor(opp.score)}`}>
-                            {opp.score}/100
-                          </span>
-                          {opp.is_pump_and_dump && (
-                            <span className="px-3 py-1 rounded-full text-sm font-medium bg-red-500/20 text-red-400 border border-red-500/50 flex items-center gap-1">
-                              ⚠️ P&D Risk
-                            </span>
-                          )}
-                          {opp.max_insider_value != null && opp.max_insider_value > 0 && (
-                            <span
-                              className={`px-3 py-1 rounded-full text-sm font-medium border ${insiderTierColor(opp.max_insider_value)}`}
-                              title={`Largest insider open-market purchase: ${formatMoney(opp.max_insider_value)}`}
-                            >
-                              💼 {formatMoney(opp.max_insider_value)}
-                            </span>
-                          )}
-                          <span className={`px-3 py-1 rounded-full text-xs font-medium ${
-                            opp.status === 'watchlist' ? 'bg-slate-500/20 text-slate-300' :
-                            opp.status === 'trading' ? 'bg-green-500/20 text-green-400' :
-                            'bg-gray-500/20 text-gray-400'
-                          }`}>
-                            {opp.status}
-                          </span>
-                        </div>
-
-                        {opp.company_name && (
-                          <p className="text-slate-400 text-sm mb-2">
-                            {opp.company_name}
-                          </p>
-                        )}
-
-                        <p className="text-slate-300 mb-3 leading-relaxed">{opp.reasoning}</p>
-
-                        {opp.sources.length > 0 && (
-                          <div className="flex items-center gap-2 flex-wrap mb-3">
-                            {opp.sources.map((src) => (
-                              <span
-                                key={src}
-                                className="px-2 py-0.5 rounded-full text-xs font-medium bg-blue-500/10 text-blue-300 border border-blue-500/30"
-                              >
-                                {sourceLabel(src)}
-                              </span>
-                            ))}
+      {loading && opportunities.length === 0 ? (
+        <div className="card-secondary space-y-2 animate-pulse" aria-label="Loading trade list">
+          {Array.from({ length: 6 }).map((_, i) => <div key={i} className="h-10 rounded bg-slate-800/60" />)}
+        </div>
+      ) : visible.length > 0 ? (
+        <section className="card-secondary !p-0 overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-xs uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                  <SortTh label="Score" sortKey="score" sort={tableSort.sort} onToggle={tableSort.toggle} />
+                  <SortTh label="Ticker" sortKey="ticker" sort={tableSort.sort} onToggle={tableSort.toggle} />
+                  <SortTh label="Company" sortKey="company" sort={tableSort.sort} onToggle={tableSort.toggle} />
+                  <SortTh label="Sources" sortKey="sources" sort={tableSort.sort} onToggle={tableSort.toggle} />
+                  <SortTh label="Status" sortKey="status" sort={tableSort.sort} onToggle={tableSort.toggle} />
+                  <SortTh label="Confidence" sortKey="confidence" sort={tableSort.sort} onToggle={tableSort.toggle} align="right" />
+                  <SortTh label="Updated" sortKey="when" sort={tableSort.sort} onToggle={tableSort.toggle} align="right" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/80">
+                {tableSort.sorted.map((opp) => {
+                  const parsed = parseReasoning(opp.reasoning);
+                  const active = sel?.id === opp.id;
+                  return (
+                    <tr
+                      key={opp.id}
+                      tabIndex={0}
+                      role="button"
+                      aria-label={`Open details for ${opp.symbol}`}
+                      onClick={() => setSelected(opp)}
+                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelected(opp); } }}
+                      className={`cursor-pointer transition-colors ${active ? "bg-blue-500/10" : "hover:bg-slate-800/50"} focus:outline-none focus-visible:bg-slate-800/70`}
+                    >
+                      <td className="px-4 py-3 w-40">
+                        <div className="flex items-center gap-2">
+                          <div className="h-2 w-20 rounded-full bg-slate-800 overflow-hidden" aria-hidden>
+                            <div className={`h-full ${scoreTone(opp.score)}`} style={{ width: `${Math.max(0, Math.min(100, opp.score))}%` }} />
                           </div>
-                        )}
-
-                        {opp.analyzed_at && (
-                          <p className="text-xs text-green-400 mb-2">
-                            ✓ Analyzed {new Date(opp.analyzed_at).toLocaleString()}
-                          </p>
-                        )}
-
-                        <div className="flex items-center gap-4 text-sm text-slate-400 mb-2">
-                          <span className="flex items-center gap-1">
-                            <TrendingUp size={14} />
-                            {opp.signal_count} signals
-                          </span>
-                          <button
-                            onClick={() => setSourceModalOpp(opp)}
-                            className="flex items-center gap-1 text-blue-400 hover:text-blue-300 hover:underline cursor-pointer"
-                            title="Click to see source details"
-                          >
-                            <FileText size={14} />
-                            {opp.source_count} source{opp.source_count !== 1 ? "s" : ""}
-                          </button>
-                          <span>📅 {new Date(opp.added_at).toLocaleDateString()}</span>
+                          <span className="font-bold text-white num w-8 text-right">{opp.score}</span>
                         </div>
-                        
-                        {opp.flags.length > 0 && (
-                          <div className="mt-3 p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
-                            <p className="text-sm text-red-400 font-semibold mb-1">
-                              Risk Flags:
-                            </p>
-                            <p className="text-sm text-red-300">
-                              {opp.flags.join(" • ")}
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                      
-                      <div className="ml-4 flex flex-col gap-2 min-w-[160px]">
-                        <button
-                          onClick={() => analyzeOpportunity(opp)}
-                          disabled={analyzingId === opp.id}
-                          className="bg-purple-600 hover:bg-purple-700 disabled:opacity-60 disabled:cursor-not-allowed text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
-                          title="Pull fresh news and run full sentiment analysis on this symbol"
-                        >
-                          {analyzingId === opp.id ? "⏳ Analyzing… (1-2 min)" : opp.analyzed_at ? "↻ Re-analyze" : "🔬 Analyze"}
-                        </button>
-                        {opp.status === 'watchlist' && (
-                          <>
-                            <button
-                              onClick={() => updateStatus(opp.id, opp.symbol, "trading")}
-                              className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
-                            >
-                              Start Trading
-                            </button>
-                            <button
-                              onClick={() => updateStatus(opp.id, opp.symbol, "closed")}
-                              className="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
-                            >
-                              Mark Closed
-                            </button>
-                          </>
-                        )}
-                        <button
-                          onClick={() => removeFromTradeList(opp.id, opp.symbol)}
-                          className="bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-500/50 px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2"
-                        >
-                          <Trash2 size={14} />
-                          Remove
-                        </button>
-                        
-                        <Link
-                          href={`/news?symbol=${opp.symbol}`}
-                          className="text-center px-4 py-2 rounded-lg text-sm font-medium bg-slate-800 hover:bg-slate-700 text-blue-400 transition-colors"
-                        >
-                          View News →
-                        </Link>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-12 text-center">
-                <p className="text-slate-400 text-lg mb-4">
-                  No opportunities in your {statusFilter}
-                </p>
-                <p className="text-slate-400 text-sm">
-                  New opportunities are automatically added when discovered in news analysis. Run discovery to find new trades.
-                </p>
-              </div>
-            )}
-          </>
-        )}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <span className="font-bold text-white">{opp.symbol}</span>
+                        {isNew(opp.added_at) && <span className="ml-2 px-1.5 py-0.5 bg-green-500 text-white text-xs font-bold rounded">NEW</span>}
+                        {opp.is_pump_and_dump && <span className="ml-2 px-1.5 py-0.5 bg-red-500/20 text-red-300 text-xs font-bold rounded border border-red-500/40" title="Pump-and-dump risk flagged">P&D RISK</span>}
+                      </td>
+                      <td className="px-4 py-3 text-slate-300 max-w-[16rem] truncate">{opp.company_name ?? "—"}</td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {opp.sources.slice(0, 2).map((src) => (
+                            <span key={src} className="px-2 py-0.5 rounded-full text-xs bg-blue-500/10 text-blue-200 border border-blue-500/25">{sourceLabel(src)}</span>
+                          ))}
+                          {opp.sources.length > 2 && <span className="text-xs text-slate-400">+{opp.sources.length - 2}</span>}
+                          {opp.sources.length === 0 && <span className="text-slate-500">—</span>}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-full text-xs font-medium ${statusPill(opp.status)}`}>{opp.status}</span></td>
+                      <td className="px-4 py-3 text-right num text-slate-200">{parsed.confidencePct != null ? `${Math.round(parsed.confidencePct)}%` : "—"}</td>
+                      <td className="px-4 py-3 text-right text-slate-400 whitespace-nowrap num">{fmtWhen(opp.analyzed_at ?? opp.added_at)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="px-4 py-2 text-xs text-slate-400 border-t border-slate-800">
+            {visible.length} of {opportunities.length} shown · click a row for details and actions
+          </p>
+        </section>
+      ) : (
+        <div className="card-secondary text-center py-12">
+          <p className="text-slate-200 text-lg mb-2">
+            {opportunities.length > 0 ? "No rows match your search" : `Nothing in ${statusFilter} yet`}
+          </p>
+          <p className="text-slate-400 text-sm max-w-md mx-auto">
+            {opportunities.length > 0
+              ? "Clear the search box or lower the minimum score."
+              : "New opportunities are added automatically when news analysis finds them. You can also run discovery now."}
+          </p>
+          {opportunities.length === 0 && (
+            <button onClick={runDiscovery} disabled={discovering} className="mt-4 bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg text-sm font-bold">
+              {discovering ? "Discovering…" : "Discover new"}
+            </button>
+          )}
+        </div>
+      )}
 
-        {/* Source Detail Modal */}
-        {sourceModalOpp && (
-          <SourceDetailModal
-            opportunityId={sourceModalOpp.id}
-            symbol={sourceModalOpp.symbol}
-            onClose={() => setSourceModalOpp(null)}
-          />
-        )}
-      </div>
+      {/* Toast */}
+      {toast && (
+        <div role="status" className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-[70] px-4 py-2.5 rounded-lg text-sm shadow-xl border ${toast.kind === "ok" ? "bg-emerald-950 border-emerald-600/50 text-emerald-200" : "bg-red-950 border-red-600/50 text-red-200"}`}>
+          {toast.msg}
+        </div>
+      )}
+
+      {/* Detail drawer */}
+      {sel && selParsed && (
+        <div className="fixed inset-0 z-[60]" role="dialog" aria-modal="true" aria-label={`${sel.symbol} details`}>
+          <div className="absolute inset-0 bg-black/50" onClick={() => setSelected(null)} />
+          <aside className="absolute right-0 top-0 h-full w-full max-w-xl flex flex-col overflow-y-auto border-l border-slate-700 bg-slate-900 shadow-2xl">
+            <header className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-slate-800 bg-slate-900/95 backdrop-blur px-5 py-4">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-2xl font-black text-white">{sel.symbol}</h2>
+                  <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${statusPill(sel.status)}`}>{sel.status}</span>
+                  {sel.is_pump_and_dump && <span className="px-2 py-0.5 rounded bg-red-500/20 text-red-300 text-xs font-bold border border-red-500/40">P&D RISK</span>}
+                </div>
+                <p className="text-sm text-slate-400 truncate">{sel.company_name ?? "Unknown company"}</p>
+              </div>
+              <button onClick={() => setSelected(null)} aria-label="Close details" className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-slate-800"><X size={18} /></button>
+            </header>
+
+            <div className="px-5 py-4 space-y-5 flex-1">
+              <div className="grid grid-cols-3 gap-3">
+                <div className="card-secondary !p-3"><p className="label-caps">Score</p><p className="text-xl font-black text-white num">{sel.score}<span className="text-sm text-slate-400">/100</span></p></div>
+                <div className="card-secondary !p-3"><p className="label-caps">Confidence</p><p className="text-xl font-black text-white num">{selParsed.confidencePct != null ? `${Math.round(selParsed.confidencePct)}%` : "—"}</p></div>
+                <div className="card-secondary !p-3"><p className="label-caps">Signal</p><p className="text-xl font-black text-white">{selParsed.signal ?? "—"}</p></div>
+              </div>
+
+              <section>
+                <h3 className="label-caps mb-1.5">Rationale</h3>
+                <p className="text-sm text-slate-200 leading-relaxed">{selParsed.text || "No analysis yet — run Analyze to generate one."}</p>
+                <p className="text-xs text-slate-400 mt-2">
+                  {sel.analyzed_at ? `Analyzed ${new Date(sel.analyzed_at).toLocaleString()}` : "Not analyzed yet"} · added {new Date(sel.added_at).toLocaleDateString()}
+                </p>
+              </section>
+
+              {sel.flags.length > 0 && (
+                <section className="rounded-lg border border-red-500/30 bg-red-500/10 p-3">
+                  <h3 className="text-sm font-semibold text-red-300 mb-1">Risk flags</h3>
+                  <p className="text-sm text-red-200">{sel.flags.join(" • ")}</p>
+                </section>
+              )}
+
+              <section>
+                <h3 className="label-caps mb-1.5">Sources</h3>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {sel.sources.map((src) => (
+                    <span key={src} className="px-2 py-0.5 rounded-full text-xs bg-blue-500/10 text-blue-200 border border-blue-500/25">{sourceLabel(src)}</span>
+                  ))}
+                  {sel.max_insider_value != null && sel.max_insider_value > 0 && (
+                    <span className="px-2 py-0.5 rounded-full text-xs bg-emerald-500/10 text-emerald-200 border border-emerald-500/30" title="Largest insider open-market purchase">Insider buy {formatMoney(sel.max_insider_value)}</span>
+                  )}
+                </div>
+                <button onClick={() => setSourceModalOpp(sel)} className="mt-2 flex items-center gap-1.5 text-sm text-blue-300 hover:underline">
+                  <FileText size={14} /> {sel.source_count} source{sel.source_count !== 1 ? "s" : ""} · {sel.signal_count} signals — view details
+                </button>
+              </section>
+
+              {debugMode && (
+                <section className="rounded-lg border border-slate-700 bg-slate-950/60 p-3">
+                  <h3 className="label-caps mb-2">Model telemetry (debug)</h3>
+                  <dl className="grid grid-cols-3 gap-2 text-xs font-mono text-slate-300">
+                    <div><dt className="text-slate-500">policy</dt><dd>{selParsed.policy ?? "—"}</dd></div>
+                    <div><dt className="text-slate-500">bluster</dt><dd>{selParsed.bluster ?? "—"}</dd></div>
+                    <div><dt className="text-slate-500">confidence</dt><dd>{selParsed.confidencePct != null ? `${selParsed.confidencePct}%` : "—"}</dd></div>
+                  </dl>
+                  <p className="mt-2 text-xs font-mono text-slate-400 break-words">{sel.reasoning}</p>
+                </section>
+              )}
+            </div>
+
+            <footer className="sticky bottom-0 border-t border-slate-800 bg-slate-900/95 backdrop-blur px-5 py-4 space-y-2">
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={() => analyzeOpportunity(sel)}
+                  disabled={analyzingId === sel.id}
+                  className="flex items-center gap-1.5 bg-purple-600 hover:bg-purple-500 disabled:opacity-60 text-white px-4 py-2 rounded-lg text-sm font-medium"
+                  title="Pull fresh news and run full sentiment analysis on this symbol"
+                >
+                  <RotateCw size={14} className={analyzingId === sel.id ? "animate-spin" : ""} />
+                  {analyzingId === sel.id ? "Analyzing… (1–2 min)" : sel.analyzed_at ? "Re-analyze" : "Analyze"}
+                </button>
+                {sel.status === "watchlist" && (
+                  <>
+                    <button onClick={() => updateStatus(sel.id, sel.symbol, "trading")} className="bg-green-600 hover:bg-green-500 text-white px-4 py-2 rounded-lg text-sm font-medium">Start trading</button>
+                    <button onClick={() => updateStatus(sel.id, sel.symbol, "closed")} className="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-lg text-sm font-medium">Mark closed</button>
+                  </>
+                )}
+                <Link href={`/news?symbol=${sel.symbol}`} className="px-4 py-2 rounded-lg text-sm font-medium bg-slate-800 hover:bg-slate-700 text-blue-300">View news →</Link>
+              </div>
+              <div className="flex items-center gap-2">
+                {!confirmRemove ? (
+                  <button onClick={() => setConfirmRemove(true)} className="flex items-center gap-1.5 text-sm text-red-300 hover:text-red-200 border border-red-500/40 hover:bg-red-500/10 px-3 py-1.5 rounded-lg">
+                    <Trash2 size={14} /> Remove
+                  </button>
+                ) : (
+                  <>
+                    <span className="text-sm text-red-200">Remove {sel.symbol} from the trade list?</span>
+                    <button onClick={() => removeFromTradeList(sel.id, sel.symbol)} className="bg-red-600 hover:bg-red-500 text-white px-3 py-1.5 rounded-lg text-sm font-semibold">Yes, remove</button>
+                    <button onClick={() => setConfirmRemove(false)} className="text-sm text-slate-300 hover:text-white px-2">Cancel</button>
+                  </>
+                )}
+              </div>
+            </footer>
+          </aside>
+        </div>
+      )}
+
+      {/* Source Detail Modal */}
+      {sourceModalOpp && (
+        <SourceDetailModal
+          opportunityId={sourceModalOpp.id}
+          symbol={sourceModalOpp.symbol}
+          onClose={() => setSourceModalOpp(null)}
+        />
+      )}
     </PageShell>
   );
 }
