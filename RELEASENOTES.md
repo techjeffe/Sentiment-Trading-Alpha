@@ -1,5 +1,9 @@
 # Release Notes
 
+## 🕒 Fix: Orders tab times were shifted by the UTC offset (#91)
+
+- The backend sends UTC timestamps with no zone suffix, which the browser read as local time (an order placed Fri 8:53 PM CST showed as Sat 2:53 AM). Order times are now interpreted as UTC and shown in your local time zone.
+
 ## 🛠 Manual Close now releases shares held by open orders (#89)
 
 - Closing a position could fail with Alpaca `403 insufficient qty available … held_for_orders` when an open stop/bracket leg reserved all the shares (seen on SGI). Manual **Close** now handles exactly that error: it cancels the symbol's open orders, waits for the cancels, and retries once. Any other error is reported as before, with nothing cancelled.

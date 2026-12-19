@@ -226,7 +226,9 @@ function fmtDate(iso: string | null) {
 // Orders tab: weekday + date + time (+ year when not the current year).
 function fmtOrderTime(iso: string | null | undefined) {
     if (!iso) return "—";
-    const d = new Date(iso);
+    // The backend emits UTC without a zone suffix; without one, Date() would read it as local time.
+    const hasZone = /(Z|[+-]\d{2}:?\d{2})$/.test(iso);
+    const d = new Date(hasZone ? iso : iso + "Z");
     if (Number.isNaN(d.getTime())) return "—";
     return d.toLocaleString(undefined, {
         weekday: "short",
