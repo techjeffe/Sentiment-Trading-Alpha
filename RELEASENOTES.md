@@ -1,5 +1,13 @@
 # Release Notes
 
+## 🎨 UI redesign 4/5: Trade List table + detail drawer (#74)
+
+- **Sortable, filterable table** replaces prose cards with five inline buttons: score bar, ticker (NEW / P&D RISK flags), company, sources (first two + count), status, confidence, updated. Status tabs, min-score and free-text search (ticker / company / source).
+- **Debug strings stripped** — the scorer's `policy=… bluster=… confidence=…` tail is parsed out of the rationale (`app/trade-list/parse.ts`); confidence gets its own column, and the raw numbers only appear in the drawer when debug mode is on.
+- **Slide-over drawer** (row click / Enter; Esc or backdrop to close): score / confidence / signal, full rationale, risk flags, sources, and all actions — Re-analyze, Start trading, Mark closed, Remove (inline two-step confirm), View news.
+- Blocking `alert()` / `confirm()` dialogs replaced by toasts and the inline confirm. Source-detail modal now layers above the drawer.
+- New shared `useDebugMode` (persisted); the Dashboard's *Show debug tab* now uses it, so the setting survives reloads and applies here too.
+
 ## 🎨 UI redesign 3/5: Trading — summary strip & Live-vs-Paper safety (#72)
 
 - **One summary strip** replaces the 8 stat tiles and nested broker boxes: Equity, Today's P&L (equity − last close on broker tracks; open P&L on the strategy ledger, labelled as such), Open positions, and **Live execution ARMED / Disarmed / Not configured** (shown on every track). Remaining detail numbers are one quiet text line.

@@ -51,6 +51,7 @@ import TradeExecutionModal from "@/components/Dashboard/TradeExecutionModal";
 import ActualTradeComparisonCard from "@/components/Dashboard/ActualTradeComparisonCard";
 import { useTimezone } from "@/lib/timezone";
 import { useAnalysis } from "@/lib/context/AnalysisContext";
+import { useDebugMode } from "@/lib/useDebugMode";
 import { PageShell } from "@/components/PageShell";
 
 const RECENT_ANALYSIS_TIMES_KEY = "recentAnalysisTimes";
@@ -108,7 +109,7 @@ export default function Home() {
     const [latestLogMessage, setLatestLogMessage] = useState("");
     const [backendPhaseLabel, setBackendPhaseLabel] = useState("");
     const [selectedRecommendation, setSelectedRecommendation] = useState<Recommendation | null>(null);
-    const [advancedMode, setAdvancedMode] = useState(false);
+    const [advancedMode, setAdvancedMode] = useDebugMode();
     const [activeTab, setActiveTab] = useState<"signal" | "history" | "compare" | "debug">("signal");
     const [ollamaStatus, setOllamaStatus] = useState<OllamaStatus | null>(null);
     const [analysisSnapshots, setAnalysisSnapshots] = useState<AnalysisSnapshotItem[]>([]);
