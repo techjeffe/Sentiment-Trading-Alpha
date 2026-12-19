@@ -3,11 +3,14 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState, useEffect, useCallback, useMemo, Suspense } from "react";
+import TrackSummaryStrip from "@/components/trading/TrackSummaryStrip";
+import { useSort, SortTh } from "@/components/trading/sortable";
 import { PageShell } from "@/components/PageShell";
 import DispatchErrorBanner from "@/components/DispatchErrorBanner";
 import {
     TrendingUp, TrendingDown, Minus, RefreshCw, Trash2,
     DollarSign, BarChart2, Activity, ChevronDown,
+    ShieldAlert,
 } from "lucide-react";
 import {
     LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine,
@@ -818,6 +821,51 @@ function TradingPageContent() {
         }));
     const liveOpenRows: Array<{ symbol: string; side: string; fillPrice: number; qty: number; openedAt: string | null }> = [];
 
+    // ── Sortable tables (open positions / live positions / orders) ────────────
+    const openSort = useSort(data?.open_positions ?? [], {
+        ticker: (p) => p.execution_ticker,
+        direction: (p) => p.signal_type,
+        leverage: (p) => p.leverage,
+        entry: (p) => p.entry_price,
+        current: (p) => livePrices[p.execution_ticker]?.price ?? p.current_price,
+        pnl: (p) => calculateUnrealizedPnl(p, livePrices[p.execution_ticker]?.price).pnl,
+        entered: (p) => (p.entered_at ? new Date(p.entered_at).getTime() : null),
+    });
+    const liveSort = useSort(alpacaLivePositions, {
+        symbol: (p) => p.symbol,
+        side: (p) => String(p.side || ""),
+        qty: (p) => toNumber(p.qty),
+        entry: (p) => toNumber(p.avg_entry_price),
+        current: (p) => livePrices[p.symbol]?.price ?? toNumber(p.current_price),
+        holdings: (p) => {
+            const q = toNumber(p.qty); const px = livePrices[p.symbol]?.price ?? toNumber(p.current_price);
+            return q != null && px != null ? q * px : null;
+        },
+        pnl: (p) => calculateUnrealizedPnlForLive(p, livePrices[p.symbol]?.price).pnl,
+    });
+    const orderSort = useSort(alpacaOrders, {
+        symbol: (o) => o.symbol,
+        side: (o) => o.side,
+        amount: (o) => o.notional ?? o.qty,
+        type: (o) => o.order_type,
+        status: (o) => o.status,
+        fill: (o) => o.filled_avg_price,
+        mode: (o) => o.trading_mode,
+        submitted: (o) => (o.submitted_at ? new Date(o.submitted_at).getTime() : null),
+        filled: (o) => (o.filled_at ? new Date(o.filled_at).getTime() : null),
+    });
+
+    // ── Top summary strip values ──────────────────────────────────────────────
+    const stripMode: "paper" | "live" = preferredTrack === "alpaca_live" ? "live" : "paper";
+    const stripAccount = preferredTrack === "alpaca_live" ? alpacaAccounts.live : preferredTrack === "alpaca_paper" ? alpacaAccounts.paper : null;
+    const stripEquityNum = stripAccount ? toNumber(stripAccount.equity ?? stripAccount.portfolio_value) : null;
+    const stripLastEquity = stripAccount ? toNumber(stripAccount.last_equity) : null;
+    // Broker tracks: equity − last close. Strategy ledger has no account, so show its open P&L instead.
+    const stripToday = stripAccount
+        ? (stripEquityNum != null && stripLastEquity != null ? stripEquityNum - stripLastEquity : null)
+        : derivedOpenPnl;
+    const stripOpenCount = preferredTrack === "alpaca_live" ? alpacaLivePositions.length : (s?.open_positions ?? 0);
+
     const availableTracks = useMemo<TradingTrack[]>(() => [
         "strategy_paper",
         ...(configuredBrokerModes.includes("paper") ? ["alpaca_paper" as const] : []),
@@ -833,6 +881,12 @@ function TradingPageContent() {
     return (
         <PageShell
             title="Trading"
+            accent={preferredTrack === "alpaca_live" ? "live" : undefined}
+            badge={
+                <span className={`ml-2 text-xs font-black tracking-widest px-2 py-0.5 rounded ${preferredTrack === "alpaca_live" ? "bg-rose-600 text-white" : "bg-slate-700 text-slate-200"}`}>
+                    {preferredTrack === "alpaca_live" ? "LIVE" : "PAPER"}
+                </span>
+            }
             subtitle="Strategy Paper is your baseline — layer Alpaca Paper and Live as confidence grows."
             banner={
                 <>
@@ -981,38 +1035,34 @@ function TradingPageContent() {
 
                 {data && (
                     <>
+                        {preferredTrack === "alpaca_live" && (
+                            <div role="alert" className="rounded-xl border border-rose-500/60 bg-rose-600/15 px-5 py-3 flex items-start gap-3">
+                                <ShieldAlert size={20} className="text-rose-400 mt-0.5 shrink-0" />
+                                <div className="text-sm text-rose-100">
+                                    <p className="font-bold">You are viewing your LIVE Alpaca account.</p>
+                                    <p className="text-rose-200/80">Buttons on this tab (Close, etc.) act on real money. Paper tracks are one click away in the selector above.</p>
+                                </div>
+                            </div>
+                        )}
+                        <TrackSummaryStrip
+                            mode={stripMode}
+                            trackLabel={trackLabel(preferredTrack)}
+                            equityLabel={stripAccount ? "Equity" : "Net P&L (strategy ledger)"}
+                            equity={stripAccount ? (stripEquityNum != null ? fmtMoney(stripEquityNum) : "—") : fmtDollar(s!.total_pnl)}
+                            todayLabel={stripAccount ? "Today's P&L" : "Open P&L"}
+                            today={stripToday != null ? fmtDollar(stripToday) : "—"}
+                            todayTone={stripToday == null || stripToday === 0 ? "flat" : stripToday > 0 ? "up" : "down"}
+                            openPositions={stripOpenCount}
+                            liveArmed={alpacaLiveEnabled}
+                            liveConfigured={configuredBrokerModes.includes("live")}
+                        />
                         {/* ── Live summary (front and center when live is preferred) ── */}
                         {preferredTrack === "alpaca_live" && alpacaLiveEnabled && (
                             <>
                                 {subTab === "overview" && (<>
-                                {/* Stat grids */}
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-xl border border-rose-500/30 bg-rose-950/10 p-3">
-                                    <StatCard label="Equity" value={liveEquity != null ? fmtMoney(liveEquity) : "—"} />
-                                    <StatCard
-                                        label="Unrealized P&L"
-                                        value={liveUnrealizedPnlForDisplay != null ? fmtDollar(liveUnrealizedPnlForDisplay) : "—"}
-                                        sub="open positions"
-                                        color={liveUnrealizedPnlForDisplay != null ? pnlColor(liveUnrealizedPnlForDisplay) : undefined}
-                                    />
-                                    <StatCard
-                                        label="Realized P&L"
-                                        value={fmtDollar(liveRealized)}
-                                        sub={`${liveTotalTrades} closed trades`}
-                                        color={pnlColor(liveRealized)}
-                                    />
-                                    <StatCard
-                                        label="Win Rate"
-                                        value={liveWinRate != null ? `${liveWinRate.toFixed(0)}%` : "—"}
-                                        sub={liveTotalTrades > 0 ? `${liveWins}W / ${liveLosses}L` : "no closed trades"}
-                                        color={liveWinRate != null ? (liveWinRate >= 50 ? "text-emerald-400" : "text-red-400") : undefined}
-                                    />
-                                </div>
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-xl border border-rose-500/30 bg-rose-950/10 p-3">
-                                    <StatCard label="Cash" value={liveAccount?.cash != null ? fmtMoney(liveAccount.cash) : "—"} />
-                                    <StatCard label="Buying Power" value={liveAccount?.buying_power != null ? fmtMoney(liveAccount.buying_power) : "—"} />
-                                    <StatCard label="Open Positions" value={String(alpacaLivePositions.length)} />
-                                    <StatCard label="Total Trades" value={String(liveTotalTrades)} />
-                                </div>
+                                <p className="text-xs text-slate-400 num">
+                                    Cash {liveAccount?.cash != null ? fmtMoney(liveAccount.cash) : "—"} · Buying power {liveAccount?.buying_power != null ? fmtMoney(liveAccount.buying_power) : "—"} · Realized {fmtDollar(liveRealized)} ({liveTotalTrades} closed) · Win rate {liveWinRate != null ? `${liveWinRate.toFixed(0)}%` : "—"} ({liveWins}W / {liveLosses}L) · Unrealized {liveUnrealizedPnlForDisplay != null ? fmtDollar(liveUnrealizedPnlForDisplay) : "—"}
+                                </p>
 
                                 </>)}
                                 {subTab === "positions" && (<>
@@ -1028,18 +1078,18 @@ function TradingPageContent() {
                                             <table className="w-full text-xs">
                                                 <thead>
                                                     <tr className="border-b border-white/6 text-xs uppercase tracking-wider text-slate-400">
-                                                        <th className="px-4 py-2.5 text-left">Symbol</th>
-                                                        <th className="px-4 py-2.5 text-left">Side</th>
-                                                        <th className="px-4 py-2.5 text-right">Qty</th>
-                                                        <th className="px-4 py-2.5 text-right">Avg Entry</th>
-                                                        <th className="px-4 py-2.5 text-right">Current</th>
-                                                        <th className="px-4 py-2.5 text-right">Holdings</th>
-                                                        <th className="px-4 py-2.5 text-right">Unrealized P&L</th>
+                                                        <SortTh label="Symbol" sortKey="symbol" sort={liveSort.sort} onToggle={liveSort.toggle} align="left" />
+                                                        <SortTh label="Side" sortKey="side" sort={liveSort.sort} onToggle={liveSort.toggle} align="left" />
+                                                        <SortTh label="Qty" sortKey="qty" sort={liveSort.sort} onToggle={liveSort.toggle} align="right" />
+                                                        <SortTh label="Avg Entry" sortKey="entry" sort={liveSort.sort} onToggle={liveSort.toggle} align="right" />
+                                                        <SortTh label="Current" sortKey="current" sort={liveSort.sort} onToggle={liveSort.toggle} align="right" />
+                                                        <SortTh label="Holdings" sortKey="holdings" sort={liveSort.sort} onToggle={liveSort.toggle} align="right" />
+                                                        <SortTh label="Unrealized P&L" sortKey="pnl" sort={liveSort.sort} onToggle={liveSort.toggle} align="right" />
                                                         <th className="px-4 py-2.5 text-right">Actions</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody>
-                                                    {alpacaLivePositions.map((pos, i) => {
+                                                    {liveSort.sorted.map((pos, i) => {
                                                         const qtyNum = toNumber(pos.qty);
                                                         const entryNum = toNumber(pos.avg_entry_price);
                                                         const currentNum = toNumber(pos.current_price);
@@ -1163,93 +1213,67 @@ function TradingPageContent() {
                         {/* ── Paper summary (top when paper preferred, below when live is preferred) ── */}
                         {subTab === "overview" && preferredTrack !== "alpaca_live" && (
                             <>
-                                <div className={`grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-xl ${preferredTrack === "strategy_paper" ? "border border-sky-500/20 p-3" : ""}`}>
-                                    <StatCard
-                                        label="Net P&L"
-                                        value={fmtDollar(s!.total_pnl)}
-                                        sub={`${fmt(s!.total_pnl_pct)}% of deployed`}
-                                        color={pnlColor(s!.total_pnl)}
-                                    />
-                                    <StatCard
-                                        label="Realized"
-                                        value={fmtDollar(s!.realized_pnl)}
-                                        sub={`${s!.closed_trades} closed trades`}
-                                        color={pnlColor(s!.realized_pnl)}
-                                    />
-                                    <StatCard
-                                        label="Open P&L"
-                                        value={fmtDollar(derivedOpenPnl)}
-                                        sub={`${s!.open_positions} open positions`}
-                                        color={pnlColor(derivedOpenPnl)}
-                                    />
-                                    <StatCard
-                                        label="Win Rate"
-                                        value={`${s!.win_rate.toFixed(0)}%`}
-                                        sub={`${s!.win_count}W / ${s!.loss_count}L`}
-                                        color={s!.win_rate >= 50 ? "text-emerald-400" : "text-red-400"}
-                                    />
-                                </div>
-                                <div className={`grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-xl ${preferredTrack === "strategy_paper" ? "border border-sky-500/20 p-3" : ""}`}>
-                                    <StatCard label="Avg Win" value={fmtDollar(s!.avg_win)} color="text-emerald-400" />
-                                    <StatCard label="Avg Loss" value={fmtDollar(s!.avg_loss)} color="text-red-400" />
-                                    <StatCard label="Total Deployed" value={`$${s!.total_deployed.toFixed(0)}`} />
-                                    <StatCard label="Total Trades" value={String(s!.total_trades)} />
-                                </div>
+                                <p className="text-xs text-slate-400 num">
+                                    Net {fmtDollar(s!.total_pnl)} ({fmt(s!.total_pnl_pct)}% of deployed) · Realized {fmtDollar(s!.realized_pnl)} ({s!.closed_trades} closed) · Open {fmtDollar(derivedOpenPnl)} · Win rate {s!.win_rate.toFixed(0)}% ({s!.win_count}W / {s!.loss_count}L) · Avg win {fmtDollar(s!.avg_win)} / loss {fmtDollar(s!.avg_loss)} · Deployed ${s!.total_deployed.toFixed(0)} · {s!.total_trades} trades
+                                </p>
                             </>
                         )}
 
-                        {/* Broker accounts */}
+                        {/* Broker accounts — compact flat table */}
                         {subTab === "overview" && (configuredBrokerModes.length > 0 || alpacaOrders.length > 0) && (
-                            <div className="rounded-xl border border-white/8 p-5 space-y-4" style={{ background: "rgba(30,41,59,0.7)" }}>
-                                <div className="flex items-center gap-2">
+                            <section className="card-secondary !p-0 overflow-hidden">
+                                <div className="flex items-center gap-2 px-5 py-3 border-b border-slate-700/50">
                                     <Activity size={14} className="text-slate-400" />
-                                    <p className="text-sm font-semibold text-white">Broker Accounts</p>
-                                    <p className="text-xs text-slate-400 ml-auto">Tracked separately from the internal strategy paper ledger</p>
+                                    <h2 className="text-sm font-semibold text-white">Broker accounts</h2>
+                                    <span className="text-xs text-slate-400 ml-auto">Tracked separately from the strategy paper ledger</span>
                                 </div>
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    {brokerModes.map((mode) => {
-                                        const account = alpacaAccounts[mode];
-                                        const configured = !!alpacaStatus?.secrets?.[mode]?.configured;
-                                        return (
-                                            <div key={mode} className={`rounded-xl border p-4 space-y-3 ${preferredTrack === (mode === "paper" ? "alpaca_paper" : "alpaca_live")
-                                                ? mode === "paper"
-                                                    ? "border-cyan-500/30 bg-cyan-950/10"
-                                                    : "border-rose-500/30 bg-rose-950/10"
-                                                : "border-white/8"
-                                                }`}>
-                                                <div className="flex items-center gap-2">
-                                                    <span className={`rounded-full border px-2 py-0.5 text-xs uppercase tracking-wider ${modeBadgeClass(mode)}`}>
-                                                        Alpaca {modeLabel(mode)}
-                                                    </span>
-                                                    {!configured && (
-                                                        <span className="text-xs text-slate-400">Not configured</span>
-                                                    )}
-                                                    {mode === "live" && alpacaLiveEnabled && (
-                                                        <span className="text-xs text-rose-300 ml-auto">execution enabled</span>
-                                                    )}
-                                                </div>
-                                                {account ? (
-                                                    <div className="grid grid-cols-2 gap-3 text-xs">
-                                                        <StatCard label="Equity" value={fmtMoney(account.equity ?? account.portfolio_value)} />
-                                                        <StatCard label="Cash" value={fmtMoney(account.cash)} />
-                                                        <StatCard label="Buying Power" value={fmtMoney(account.buying_power)} />
-                                                        <StatCard label="Last Close" value={fmtMoney(account.last_equity)} />
-                                                    </div>
-                                                ) : (
-                                                    <div className="rounded-lg border border-dashed border-white/8 px-4 py-5 text-sm text-slate-400">
-                                                        {configured ? "Account details unavailable right now" : "No credentials saved for this account"}
-                                                    </div>
-                                                )}
-                                                {account?.status && (
-                                                    <p className="text-xs text-slate-400">
-                                                        Status: <span className="text-slate-300">{String(account.status)}</span>
-                                                    </p>
-                                                )}
-                                            </div>
-                                        );
-                                    })}
+                                <div className="overflow-x-auto">
+                                    <table className="w-full text-sm">
+                                        <thead>
+                                            <tr className="text-xs uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                                                <th className="px-5 py-2 text-left">Account</th>
+                                                <th className="px-5 py-2 text-right">Equity</th>
+                                                <th className="px-5 py-2 text-right">Cash</th>
+                                                <th className="px-5 py-2 text-right">Buying power</th>
+                                                <th className="px-5 py-2 text-right">Last close</th>
+                                                <th className="px-5 py-2 text-left">Status</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-800/80">
+                                            {brokerModes.map((mode) => {
+                                                const account = alpacaAccounts[mode];
+                                                const configured = !!alpacaStatus?.secrets?.[mode]?.configured;
+                                                const isLive = mode === "live";
+                                                return (
+                                                    <tr key={mode} className={isLive ? "bg-rose-950/20" : ""}>
+                                                        <td className="px-5 py-3">
+                                                            <span className={`rounded px-2 py-0.5 text-xs font-bold tracking-wider border ${modeBadgeClass(mode)}`}>
+                                                                ALPACA {modeLabel(mode).toUpperCase()}
+                                                            </span>
+                                                        </td>
+                                                        {account ? (
+                                                            <>
+                                                                <td className="px-5 py-3 text-right font-mono">{fmtMoney(account.equity ?? account.portfolio_value)}</td>
+                                                                <td className="px-5 py-3 text-right font-mono">{fmtMoney(account.cash)}</td>
+                                                                <td className="px-5 py-3 text-right font-mono">{fmtMoney(account.buying_power)}</td>
+                                                                <td className="px-5 py-3 text-right font-mono text-slate-300">{fmtMoney(account.last_equity)}</td>
+                                                                <td className="px-5 py-3 text-slate-300">
+                                                                    {account.status ? String(account.status) : "—"}
+                                                                    {isLive && alpacaLiveEnabled && <span className="ml-2 text-xs font-bold text-rose-300">EXECUTION ENABLED</span>}
+                                                                </td>
+                                                            </>
+                                                        ) : (
+                                                            <td colSpan={5} className="px-5 py-3 text-slate-400">
+                                                                {configured ? "Account details unavailable right now" : "No credentials saved for this account"}
+                                                            </td>
+                                                        )}
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
                                 </div>
-                            </div>
+                            </section>
                         )}
 
                         {/* ── Equity curves: live first when live is preferred ── */}
@@ -1358,21 +1382,21 @@ function TradingPageContent() {
                                                     <table className="w-full text-xs">
                                                         <thead>
                                                             <tr className="border-b border-white/6 text-xs uppercase tracking-wider text-slate-400">
-                                                                <th className="px-4 py-2.5 text-left">Ticker</th>
-                                                                <th className="px-4 py-2.5 text-left">Direction</th>
-                                                                <th className="px-4 py-2.5 text-left">Leverage</th>
+                                                                <SortTh label="Ticker" sortKey="ticker" sort={openSort.sort} onToggle={openSort.toggle} align="left" />
+                                                                <SortTh label="Direction" sortKey="direction" sort={openSort.sort} onToggle={openSort.toggle} align="left" />
+                                                                <SortTh label="Leverage" sortKey="leverage" sort={openSort.sort} onToggle={openSort.toggle} align="left" />
                                                                 <th className="px-4 py-2.5 text-left">Type</th>
                                                                 <th className="px-4 py-2.5 text-left">Window</th>
-                                                                <th className="px-4 py-2.5 text-right">Entry</th>
-                                                                <th className="px-4 py-2.5 text-right">Current</th>
-                                                                <th className="px-4 py-2.5 text-right">P&L</th>
-                                                                <th className="px-4 py-2.5 text-left">Entered</th>
+                                                                <SortTh label="Entry" sortKey="entry" sort={openSort.sort} onToggle={openSort.toggle} align="right" />
+                                                                <SortTh label="Current" sortKey="current" sort={openSort.sort} onToggle={openSort.toggle} align="right" />
+                                                                <SortTh label="P&L" sortKey="pnl" sort={openSort.sort} onToggle={openSort.toggle} align="right" />
+                                                                <SortTh label="Entered" sortKey="entered" sort={openSort.sort} onToggle={openSort.toggle} align="left" />
                                                                 <th className="px-4 py-2.5 text-left">Session</th>
                                                                 <th className="px-4 py-2.5 text-right">Actions</th>
                                                             </tr>
                                                         </thead>
                                                         <tbody>
-                                                            {data.open_positions.map((pos) => {
+                                                            {openSort.sorted.map((pos) => {
                                                                 const livePrice = livePrices[pos.execution_ticker]?.price;
                                                                 const { pnl, pct } = calculateUnrealizedPnl(pos, livePrice);
                                                                 const displayPrice = livePrice ?? pos.current_price;
@@ -1502,21 +1526,21 @@ function TradingPageContent() {
                                             <table className="w-full text-xs">
                                                 <thead>
                                                     <tr className="border-b border-white/6 text-xs uppercase tracking-wider text-slate-400">
-                                                        <th className="px-4 py-2.5 text-left">Ticker</th>
-                                                        <th className="px-4 py-2.5 text-left">Direction</th>
-                                                        <th className="px-4 py-2.5 text-left">Leverage</th>
+                                                        <SortTh label="Ticker" sortKey="ticker" sort={openSort.sort} onToggle={openSort.toggle} align="left" />
+                                                        <SortTh label="Direction" sortKey="direction" sort={openSort.sort} onToggle={openSort.toggle} align="left" />
+                                                        <SortTh label="Leverage" sortKey="leverage" sort={openSort.sort} onToggle={openSort.toggle} align="left" />
                                                         <th className="px-4 py-2.5 text-left">Type</th>
                                                         <th className="px-4 py-2.5 text-left">Window</th>
-                                                        <th className="px-4 py-2.5 text-right">Entry</th>
-                                                        <th className="px-4 py-2.5 text-right">Current</th>
-                                                        <th className="px-4 py-2.5 text-right">P&L</th>
-                                                        <th className="px-4 py-2.5 text-left">Entered</th>
+                                                        <SortTh label="Entry" sortKey="entry" sort={openSort.sort} onToggle={openSort.toggle} align="right" />
+                                                        <SortTh label="Current" sortKey="current" sort={openSort.sort} onToggle={openSort.toggle} align="right" />
+                                                        <SortTh label="P&L" sortKey="pnl" sort={openSort.sort} onToggle={openSort.toggle} align="right" />
+                                                        <SortTh label="Entered" sortKey="entered" sort={openSort.sort} onToggle={openSort.toggle} align="left" />
                                                         <th className="px-4 py-2.5 text-left">Session</th>
                                                         <th className="px-4 py-2.5 text-right">Actions</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody>
-                                                    {data.open_positions.map((pos) => {
+                                                    {openSort.sorted.map((pos) => {
                                                         const livePrice = livePrices[pos.execution_ticker]?.price;
                                                         const { pnl, pct } = calculateUnrealizedPnl(pos, livePrice);
                                                         const displayPrice = livePrice ?? pos.current_price;
@@ -1684,19 +1708,19 @@ function TradingPageContent() {
                             <table className="w-full text-xs">
                                 <thead>
                                     <tr className="border-b border-white/6 text-xs uppercase tracking-wider text-slate-400">
-                                        <th className="px-4 py-2.5 text-left">Symbol</th>
-                                        <th className="px-4 py-2.5 text-left">Side</th>
-                                        <th className="px-4 py-2.5 text-right">Notional / Qty</th>
-                                        <th className="px-4 py-2.5 text-left">Type</th>
-                                        <th className="px-4 py-2.5 text-left">Status</th>
-                                        <th className="px-4 py-2.5 text-right">Fill Price</th>
-                                        <th className="px-4 py-2.5 text-left">Mode</th>
-                                        <th className="px-4 py-2.5 text-left">Submitted</th>
-                                        <th className="px-4 py-2.5 text-left">Filled</th>
+                                        <SortTh label="Symbol" sortKey="symbol" sort={orderSort.sort} onToggle={orderSort.toggle} align="left" />
+                                        <SortTh label="Side" sortKey="side" sort={orderSort.sort} onToggle={orderSort.toggle} align="left" />
+                                        <SortTh label="Notional / Qty" sortKey="amount" sort={orderSort.sort} onToggle={orderSort.toggle} align="right" />
+                                        <SortTh label="Type" sortKey="type" sort={orderSort.sort} onToggle={orderSort.toggle} align="left" />
+                                        <SortTh label="Status" sortKey="status" sort={orderSort.sort} onToggle={orderSort.toggle} align="left" />
+                                        <SortTh label="Fill Price" sortKey="fill" sort={orderSort.sort} onToggle={orderSort.toggle} align="right" />
+                                        <SortTh label="Mode" sortKey="mode" sort={orderSort.sort} onToggle={orderSort.toggle} align="left" />
+                                        <SortTh label="Submitted" sortKey="submitted" sort={orderSort.sort} onToggle={orderSort.toggle} align="left" />
+                                        <SortTh label="Filled" sortKey="filled" sort={orderSort.sort} onToggle={orderSort.toggle} align="left" />
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {alpacaOrders.map((order) => {
+                                    {orderSort.sorted.map((order) => {
                                         const isFilled = order.status === "filled";
                                         const isSkipped = order.status === "skipped";
                                         const isError = order.status === "error" || (!isFilled && !isSkipped && !!order.error_message);

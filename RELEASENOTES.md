@@ -1,5 +1,13 @@
 # Release Notes
 
+## 🎨 UI redesign 3/5: Trading — summary strip & Live-vs-Paper safety (#72)
+
+- **One summary strip** replaces the 8 stat tiles and nested broker boxes: Equity, Today's P&L (equity − last close on broker tracks; open P&L on the strategy ledger, labelled as such), Open positions, and **Live execution ARMED / Disarmed / Not configured** (shown on every track). Remaining detail numbers are one quiet text line.
+- **Unmistakable Live vs Paper** — Live gets a crimson page header with a heavy top rule and a `LIVE` title badge, a "you are viewing your LIVE account — buttons act on real money" banner, and a crimson strip headed `LIVE · REAL MONEY`. Paper stays cool slate with `PAPER · SIMULATED`. `PageShell` gained `accent` / `badge` props.
+- **Broker accounts** are now a compact flat table (Paper and Live rows, Live tinted).
+- **Sortable tables** — open positions (strategy + Alpaca live) and the order log sort by any numeric/text column (asc → desc → off, `aria-sort`). New `components/trading/sortable.tsx`.
+- Charts remain below the summary/accounts.
+
 ## 🎨 UI redesign 2/5: Dashboard first-paint (#68)
 
 - **No dead air** — price strip shows skeleton chips, then last-seen quotes labelled `cached` until live quotes arrive; the signal area shows a skeleton while the last saved run hydrates (previously flashed an empty "Ready" card).
