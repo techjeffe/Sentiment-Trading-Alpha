@@ -1,5 +1,10 @@
 # Release Notes
 
+## 🧹 Trade List items now expire (#79)
+
+- Watchlist opportunities are hidden once their last activity (`analyzed_at`, else `added_at`) is older than `data_retention.trade_list_days` in `logic_config.json` (default **7**; `0` disables). Re-analyzing an item keeps it alive.
+- Expired rows no longer block re-adding the same symbol, are excluded from *Analyze all* (so they can't be silently resurrected) and from the summary counts. Only the watchlist expires; trading/closed rows are untouched. Rows are hidden, not deleted.
+
 ## 🎨 UI redesign 5/5: Admin grouped sections, explicit Save, live-change confirmation (#76)
 
 - **Grouped navigation** — Strategy (Risk Profile & Pipeline) · Models (Model & Provider Routing, now its own section) · Execution (Execution Controls, Execution Rules) · Data & System. Each page shows its real title and description instead of a generic "Configuration" header.

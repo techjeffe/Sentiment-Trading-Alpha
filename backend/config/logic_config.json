@@ -411,6 +411,7 @@
     "scraped_articles_days": 30,
     "truth_social_posts_days": 7,
     "sec_filings_days": 90,
-    "processed_items_prune_after_days": 30
+    "processed_items_prune_after_days": 30,
+    "trade_list_days": 7
   }
 }
