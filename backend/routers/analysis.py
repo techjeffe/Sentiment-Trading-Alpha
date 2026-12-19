@@ -78,6 +78,7 @@ from services.runtime_health import record_analysis_result, record_data_pull
 from services.trading_instruments import build_execution_recommendation
 from config.news_sources import get_enabled_sources, build_rss_feed_map as build_news_source_map
 from services.web_research import fetch_recent_symbol_web_context
+from database.run_scope import portfolio_runs
 from services.analysis.cache_service import get_price_cache_service
 from services.analysis.sentiment_service import SentimentService
 from services.analysis.signal_service import SignalService
@@ -411,7 +412,7 @@ async def list_analysis_snapshots(limit: int = 10, db: Session = Depends(get_db)
     retention_limit = max(1, min(100, int(getattr(config, "snapshot_retention_limit", DEFAULT_SNAPSHOT_RETENTION_LIMIT))))
     capped_limit = max(1, min(retention_limit, int(limit)))
     results = (
-        db.query(AnalysisResult)
+        portfolio_runs(db.query(AnalysisResult))
         .order_by(AnalysisResult.timestamp.desc())
         .limit(capped_limit)
         .all()
@@ -1686,7 +1687,7 @@ async def get_latest_analysis_debug(
     db: Session = Depends(get_db),
 ):
     latest = (
-        db.query(AnalysisResult)
+        portfolio_runs(db.query(AnalysisResult))
         .order_by(AnalysisResult.timestamp.desc())
         .first()
     )

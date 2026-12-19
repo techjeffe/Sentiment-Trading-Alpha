@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from database.engine import LEGACY_BACKEND_DB_PATH, ROOT_DB_PATH
 from database.models import AppConfig, AnalysisResult
 from config.logic_loader import LOGIC as _L
+from database.run_scope import portfolio_runs
 
 
 # Full list of symbols the system supports (available for manual selection).
@@ -1695,7 +1696,7 @@ def config_to_dict_with_stats(db: Session, config: AppConfig) -> Dict[str, Any]:
     durations_ms: List[float] = []
 
     recent_results = (
-        db.query(AnalysisResult)
+        portfolio_runs(db.query(AnalysisResult))
         .order_by(AnalysisResult.timestamp.desc())
         .limit(10)
         .all()

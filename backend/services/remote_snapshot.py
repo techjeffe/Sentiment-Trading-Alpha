@@ -19,6 +19,7 @@ from services.app_config import get_or_create_app_config
 from services.paper_trading import get_summary as get_paper_trading_summary
 from services.secret_store import get_telegram_credentials
 from services.runtime_health import record_data_pull
+from database.run_scope import portfolio_runs
 
 
 def _build_live_trading_summary(db) -> Dict[str, Any]:
@@ -247,8 +248,12 @@ def _has_position_changes_since_last_send(
 
 def build_remote_snapshot_payload(db, request_id: Optional[str] = None) -> Dict[str, Any]:
     config = get_or_create_app_config(db)
-    query = db.query(AnalysisResult).order_by(AnalysisResult.timestamp.desc(), AnalysisResult.id.desc())
-    current = query.filter(AnalysisResult.request_id == request_id).first() if request_id else query.first()
+    base = db.query(AnalysisResult).order_by(AnalysisResult.timestamp.desc(), AnalysisResult.id.desc())
+    current = (
+        base.filter(AnalysisResult.request_id == request_id).first()
+        if request_id
+        else portfolio_runs(base).first()
+    )
     if not current:
         raise ValueError("No saved analysis runs found")
 

@@ -1,5 +1,11 @@
 # Release Notes
 
+## 🐛 Fix: Trade List per-ticker analyses were saved as portfolio runs (#69)
+
+- **Bug** — Trade List *Re-analyze* / *Analyze All* run the full pipeline for **one** symbol and stored the result as an ordinary analysis run. The Dashboard then showed that one-ticker run as the latest signal (tracked symbols "No data", history flooded with INBX/TSN/IESC…), the next portfolio run's hysteresis/previous-signal was computed against a one-ticker run, Telegram/remote snapshots and the avg-run-duration estimate used it, and snapshot retention (default 12) let a batch of ticker runs evict every real portfolio run.
+- **Fix** — `trigger_source` is now persisted in `run_metadata`; new `database/run_scope.py` (`portfolio_runs` / `ticker_runs`) is applied to the dashboard snapshot list, debug/latest, hysteresis, remote snapshots, Telegram, run-duration stats, and retention (pruned independently per scope). Legacy single-symbol Trade List runs are tagged by an idempotent additive backfill in `database/migrate.py`.
+- Tests: `tests/test_run_scope.py`.
+
 ## 🎨 UI redesign 1/5: design tokens, typography & nav chrome (#65)
 
 - **Typography** — 14px base body; nothing below 12px (all 266 `text-[9-11px]` uses raised to `text-xs`); dim greys lifted one step (`slate-500`→`400`, `600`→`500`) and `slate-500` itself brightened for contrast on navy. Numbers are tabular app-wide (prices, P&L, confidence, hashes align).
