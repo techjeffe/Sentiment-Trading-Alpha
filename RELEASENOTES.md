@@ -1,5 +1,11 @@
 # Release Notes
 
+## 🔧 `.env` no longer overwrites model / URL settings saved in Admin (#107)
+
+- **Bug fixed:** `OPENAI_MODEL`, `OPENAI_BASE_URL`, `OLLAMA_URL` and `INFERENCE_BACKEND` from `.env` were re-applied on **every config read**, so a model, cloud URL or Ollama URL saved in Admin reverted immediately (it looked like the model could not be changed).
+- Environment variables now only **seed** a setting while it is blank or still at its shipped default (`gpt-4o-mini`, `https://api.openai.com/v1`, `http://localhost:11434/api/generate`, backend `ollama`). Anything you choose in Admin wins and survives restarts and rebuilds. To go back to the `.env` value, set the field back to its default.
+- Existing installs: your saved values are unchanged (the current `.env` values were already saved), you can now edit them.
+
 ## 🎯 Trade List score now respects evidence age and the analysis verdict; Start Trading runs the engine (#99)
 
 - **Bug fixed:** INBX scored 70 with a Neutral/HOLD "stale, already priced" rationale, and TSN scored 70 with `UNRELATED` exposure, 5% confidence and HOLD. The rating counted evidence volume only: news was scored as a fixed 24h old whatever its age, and the analysis verdict never reached the score.
