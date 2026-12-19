@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { PageShell } from "@/components/PageShell";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatTs, useTimezone, COMMON_TIMEZONES } from "@/lib/timezone";
 
@@ -1020,14 +1021,10 @@ export default function AdminPage() {
     };
 
     return (
-        <main className="min-h-screen bg-slate-950 text-slate-100 px-6 py-10">
-            <div className="max-w-7xl mx-auto flex gap-8">
+        <PageShell title="Admin" subtitle="Models, brokerage, trading rules and system settings">
+            <div className="flex gap-8">
                 {/* Sidebar nav */}
-                <nav className="sticky top-10 self-start w-56 pt-8 hidden md:block">
-                    <div className="flex items-center gap-2 mb-6">
-                        <span className="text-xl font-bold text-white">⚙️</span>
-                        <span className="text-lg font-semibold text-slate-100">Admin</span>
-                    </div>
+                <nav className="sticky top-36 self-start w-56 hidden md:block">
                     <div className="space-y-1">
                         {visibleSectionOptions.map((opt) => (
                             <button
@@ -1356,6 +1353,6 @@ export default function AdminPage() {
                 setConfig={setConfig}
                 onClose={() => setShowCustomRiskModal(false)}
             />
-        </main>
+        </PageShell>
     );
 }

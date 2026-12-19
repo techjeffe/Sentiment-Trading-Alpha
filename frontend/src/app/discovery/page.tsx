@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { PageShell } from "@/components/PageShell";
 import { Info, Search, TrendingUp, FileText, AlertTriangle, CheckCircle, X, ArrowRight } from "lucide-react";
 
 interface Opportunity {
@@ -127,16 +128,12 @@ export default function DiscoveryPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950">
-      <div className="max-w-7xl mx-auto px-6 py-8">
-        {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-white mb-2 flex items-center gap-3">
-            <Search size={28} className="text-blue-400" />
-            Automatic Discovery
-          </h1>
-          <p className="text-slate-400">Tickers automatically discovered from news articles and SEC filings</p>
-        </div>
+    <PageShell
+      title="Automatic Discovery"
+      icon={<Search size={20} className="text-blue-400" />}
+      subtitle="Tickers automatically discovered from news articles and SEC filings"
+    >
+      <div>
 
         {/* Controls */}
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 mb-8">
@@ -344,6 +341,6 @@ export default function DiscoveryPage() {
           </div>
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }

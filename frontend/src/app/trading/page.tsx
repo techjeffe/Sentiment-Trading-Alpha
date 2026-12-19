@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState, useEffect, useCallback, useMemo, Suspense } from "react";
-import { AppHeader } from "@/components/AppHeader";
+import { PageShell } from "@/components/PageShell";
 import DispatchErrorBanner from "@/components/DispatchErrorBanner";
 import {
     TrendingUp, TrendingDown, Minus, RefreshCw, Trash2,
@@ -748,8 +748,12 @@ function TradingPageContent() {
         } catch { /* ignore */ }
     }, [preferredTrack]);
 
+    const [subTab, setSubTab] = useState<"overview" | "positions" | "orders" | "history">("overview");
+    const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+    const [resetDialogOpen, setResetDialogOpen] = useState(false);
+    const [resetText, setResetText] = useState("");
     const handleReset = async () => {
-        if (!confirm("Reset all paper trading history? This cannot be undone.")) return;
+        // Caller (typed-confirmation dialog) has already confirmed.
         setResetting(true);
         try {
             const r = await fetch("/api/paper-trading", { method: "DELETE" });
@@ -759,6 +763,8 @@ function TradingPageContent() {
             setError(e instanceof Error ? e.message : "Reset failed");
         } finally {
             setResetting(false);
+            setResetDialogOpen(false);
+            setResetText("");
         }
     };
 
@@ -825,7 +831,11 @@ function TradingPageContent() {
     }, [availableTracks, preferredTrack]);
 
     return (
-        <div className="min-h-screen" style={{ backgroundColor: "#0f172a", color: "#f8fafc" }}>
+        <PageShell
+            title="Trading"
+            subtitle="Strategy Paper is your baseline — layer Alpaca Paper and Live as confidence grows."
+            banner={
+                <>
             {/* Dispatch error banner — shows when live close-before-open fails */}
             <DispatchErrorBanner />
             {/* ── Circuit breaker indicator (Option C #4) ──────────────────── */}
@@ -853,17 +863,61 @@ function TradingPageContent() {
                     </button>
                 </div>
             )}
-            {/* Header */}
-            <AppHeader
-                titleSlot={
-                    <div className="flex items-center gap-4 flex-wrap flex-1">
-                        {/* Title */}
-                        <div className="flex-shrink-0">
-                            <h1 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-emerald-400 to-blue-400">
-                                Trading
-                            </h1>
+                </>
+            }
+            actions={
+                <>
+                    {/* Status Indicators */}
+                    {alpacaLiveEnabled && (
+                        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-500/8 border border-rose-500/15">
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse shrink-0" />
+                            <span className="text-[11px] font-medium text-rose-300/90">Live Armed</span>
                         </div>
+                    )}
+                    {data?.market && <MarketBadge market={data.market} />}
 
+                    {/* Actions */}
+                    <button
+                        type="button"
+                        onClick={load}
+                        disabled={loading}
+                        className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-white border border-slate-700/60 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50 h-8"
+                    >
+                        <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
+                        Refresh
+                    </button>
+                    <div className="relative">
+                        <button
+                            type="button"
+                            onClick={() => setMoreMenuOpen((o) => !o)}
+                            className="flex items-center justify-center text-slate-400 hover:text-white border border-slate-700/60 rounded-lg px-2 h-8"
+                            aria-label="More actions"
+                            aria-haspopup="menu"
+                            aria-expanded={moreMenuOpen}
+                        >
+                            ⋯
+                        </button>
+                        {moreMenuOpen && (
+                            <>
+                                <div className="fixed inset-0 z-40" onClick={() => setMoreMenuOpen(false)} />
+                                <div role="menu" className="absolute right-0 mt-1 w-60 z-50 rounded-lg border border-slate-700 bg-slate-900 shadow-xl p-1">
+                                    <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => { setMoreMenuOpen(false); setResetDialogOpen(true); }}
+                                        className="w-full flex items-center gap-2 text-left text-xs text-red-400 hover:bg-red-500/10 rounded-md px-3 py-2"
+                                    >
+                                        <Trash2 size={12} /> Reset strategy paper history…
+                                    </button>
+                                </div>
+                            </>
+                        )}
+                    </div>
+                                </>
+            }
+            toolbar={
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div className="flex items-center gap-4 flex-wrap">
                         {/* Unified Track Selector - Segmented Control */}
                         <div className="flex items-center bg-slate-800/60 rounded-lg p-1 border border-slate-700/50">
                             {availableTracks.map((track) => {
@@ -890,42 +944,29 @@ function TradingPageContent() {
                                 );
                             })}
                         </div>
-                    </div>
-                }
-            >
-                <div className="flex items-center gap-2 shrink-0">
-                    {/* Status Indicators */}
-                    {alpacaLiveEnabled && (
-                        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-500/8 border border-rose-500/15">
-                            <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse shrink-0" />
-                            <span className="text-[11px] font-medium text-rose-300/90">Live Armed</span>
+                        <div className="flex items-center gap-1" role="tablist" aria-label="Trading sections">
+                            {([
+                                ["overview", "Overview"],
+                                ["positions", "Positions"],
+                                ["orders", `Orders${alpacaOrders.length ? ` (${alpacaOrders.length})` : ""}`],
+                                ["history", "History"],
+                            ] as const).map(([id, label]) => (
+                                <button
+                                    key={id}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={subTab === id}
+                                    onClick={() => setSubTab(id)}
+                                    className={`rounded-lg py-1.5 px-3 text-xs font-semibold transition-colors ${subTab === id ? "bg-slate-700 text-white" : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"}`}
+                                >
+                                    {label}
+                                </button>
+                            ))}
                         </div>
-                    )}
-                    {data?.market && <MarketBadge market={data.market} />}
-
-                    {/* Actions */}
-                    <button
-                        type="button"
-                        onClick={load}
-                        disabled={loading}
-                        className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-white border border-slate-700/60 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50 h-8"
-                    >
-                        <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
-                        Refresh
-                    </button>
-                    <button
-                        type="button"
-                        onClick={handleReset}
-                        disabled={resetting || loading}
-                        className="flex items-center gap-1.5 text-xs text-red-400 hover:text-red-300 border border-red-500/20 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50 h-8"
-                    >
-                        <Trash2 size={12} />
-                        Reset
-                    </button>
+                    </div>
                 </div>
-            </AppHeader>
-
-            <main className="max-w-6xl mx-auto px-6 py-8 space-y-6">
+            }
+        >
                 {error && (
                     <div className="rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-300">
                         {error}
@@ -940,14 +981,10 @@ function TradingPageContent() {
 
                 {data && (
                     <>
-                        {/* Subtitle hint below header */}
-                        <div className="flex items-center gap-2 text-xs text-slate-500">
-                            <span>Strategy Paper is your baseline. Layer Alpaca Paper and Alpaca Live as confidence grows.</span>
-                        </div>
-
                         {/* ── Live summary (front and center when live is preferred) ── */}
                         {preferredTrack === "alpaca_live" && alpacaLiveEnabled && (
                             <>
+                                {subTab === "overview" && (<>
                                 {/* Stat grids */}
                                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-xl border border-rose-500/30 bg-rose-950/10 p-3">
                                     <StatCard label="Equity" value={liveEquity != null ? fmtMoney(liveEquity) : "—"} />
@@ -977,6 +1014,8 @@ function TradingPageContent() {
                                     <StatCard label="Total Trades" value={String(liveTotalTrades)} />
                                 </div>
 
+                                </>)}
+                                {subTab === "positions" && (<>
                                 {/* Live open positions — from Alpaca live positions endpoint */}
                                 <div className="rounded-xl border border-rose-500/20 overflow-hidden" style={{ background: "rgba(30,41,59,0.7)" }}>
                                     <div className="px-5 py-4 border-b border-white/8 flex items-center gap-2">
@@ -1048,6 +1087,8 @@ function TradingPageContent() {
                                     )}
                                 </div>
 
+                                </>)}
+                                {subTab === "history" && (<>
                                 {/* Live closed trades */}
                                 <div className="rounded-xl border border-rose-500/20 overflow-hidden" style={{ background: "rgba(30,41,59,0.7)" }}>
                                     <div className="px-5 py-4 border-b border-white/8 flex items-center gap-2">
@@ -1115,11 +1156,12 @@ function TradingPageContent() {
                                         </div>
                                     )}
                                 </div>
+                                </>)}
                             </>
                         )}
 
                         {/* ── Paper summary (top when paper preferred, below when live is preferred) ── */}
-                        {preferredTrack !== "alpaca_live" && (
+                        {subTab === "overview" && preferredTrack !== "alpaca_live" && (
                             <>
                                 <div className={`grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-xl ${preferredTrack === "strategy_paper" ? "border border-sky-500/20 p-3" : ""}`}>
                                     <StatCard
@@ -1157,7 +1199,7 @@ function TradingPageContent() {
                         )}
 
                         {/* Broker accounts */}
-                        {(configuredBrokerModes.length > 0 || alpacaOrders.length > 0) && (
+                        {subTab === "overview" && (configuredBrokerModes.length > 0 || alpacaOrders.length > 0) && (
                             <div className="rounded-xl border border-white/8 p-5 space-y-4" style={{ background: "rgba(30,41,59,0.7)" }}>
                                 <div className="flex items-center gap-2">
                                     <Activity size={14} className="text-slate-400" />
@@ -1211,7 +1253,7 @@ function TradingPageContent() {
                         )}
 
                         {/* ── Equity curves: live first when live is preferred ── */}
-                        {preferredTrack === "alpaca_live" ? (
+                        {subTab === "overview" && (preferredTrack === "alpaca_live" ? (
                             <>
                                 {alpacaHistories.live && (
                                     <div className="rounded-xl p-5 border border-rose-500/40" style={{ background: "rgba(30,41,59,0.7)" }}>
@@ -1257,10 +1299,11 @@ function TradingPageContent() {
                                         </div>
                                     ))}
                             </>
-                        )}
+                        ))}
 
                         {/* ── Paper Trading: collapsible expander when Alpaca Live is active ── */}
                         {preferredTrack === "alpaca_live" ? (
+                            subTab === "overview" ? (
                             <div className="rounded-xl border border-slate-700/40 overflow-hidden" style={{ background: "rgba(15,23,42,0.5)" }}>
                                 <button
                                     type="button"
@@ -1443,8 +1486,10 @@ function TradingPageContent() {
                                     </div>
                                 )}
                             </div>
+                            ) : null
                         ) : (
                             <>
+                                {subTab === "positions" && (<>
                                 {/* Open positions */}
                                 {data.open_positions.length > 0 && (
                                     <div className="rounded-xl border border-white/8 overflow-hidden" style={{ background: "rgba(30,41,59,0.7)" }}>
@@ -1517,6 +1562,8 @@ function TradingPageContent() {
                                     </div>
                                 )}
 
+                                </>)}
+                                {subTab === "history" && (<>
                                 {/* Closed trades */}
                                 {(data.closed_trades.length > 0 || olderTrades.length > 0) && (
                                     <div className="rounded-xl border border-white/8 overflow-hidden" style={{ background: "rgba(30,41,59,0.7)" }}>
@@ -1595,13 +1642,19 @@ function TradingPageContent() {
                                         <Minus size={16} /> No closed trades yet &mdash; trades close when the signal changes or flips direction
                                     </div>
                                 )}
+                                </>)}
                             </>
                         )}
                     </>
                 )}
 
                 {/* Alpaca order log */}
-                {alpacaOrders.length > 0 && (
+                {subTab === "orders" && alpacaOrders.length === 0 && (
+                    <div className="rounded-xl border border-white/8 px-5 py-6 flex items-center gap-3 text-slate-500 text-sm" style={{ background: "rgba(30,41,59,0.7)" }}>
+                        <Minus size={16} /> No broker orders yet
+                    </div>
+                )}
+                {subTab === "orders" && alpacaOrders.length > 0 && (
                     <div className="rounded-xl border border-slate-700/60 overflow-hidden" style={{ background: "rgba(30,41,59,0.7)" }}>
                         <div className="px-5 py-4 border-b border-white/8 flex items-center gap-2">
                             <span className="w-2 h-2 rounded-full shrink-0 bg-slate-400" />
@@ -1699,7 +1752,38 @@ function TradingPageContent() {
                         </div>
                     </div>
                 )}
-            </main>
-        </div>
+            {resetDialogOpen && (
+                <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Reset strategy paper history">
+                    <div className="w-full max-w-md rounded-xl border border-red-500/30 bg-slate-900 p-5 space-y-4">
+                        <h2 className="text-sm font-semibold text-white">Reset strategy paper history?</h2>
+                        <p className="text-xs text-slate-400">
+                            This permanently deletes the internal strategy paper ledger (open and closed paper trades). Alpaca paper and live accounts are not touched. This cannot be undone.
+                        </p>
+                        <label className="block text-xs text-slate-400">
+                            Type <span className="font-mono text-red-300">RESET</span> to confirm
+                            <input
+                                autoFocus
+                                value={resetText}
+                                onChange={(e) => setResetText(e.target.value)}
+                                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white outline-none focus:border-red-400"
+                            />
+                        </label>
+                        <div className="flex justify-end gap-2">
+                            <button type="button" onClick={() => { setResetDialogOpen(false); setResetText(""); }} className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800">
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleReset}
+                                disabled={resetText !== "RESET" || resetting}
+                                className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-40"
+                            >
+                                {resetting ? "Resetting…" : "Reset history"}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </PageShell>
     );
 }

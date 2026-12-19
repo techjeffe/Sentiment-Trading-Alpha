@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { AppHeader } from "@/components/AppHeader";
+import { PageShell } from "@/components/PageShell";
 import { RefreshCw, BarChart2, ShieldCheck, Activity } from "lucide-react";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -104,12 +104,10 @@ export default function AlphaPage() {
   const hasSymbols = (data?.symbols ?? []).length > 0;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <AppHeader
-        title="Alpha Analytics"
-        titleGradient="from-violet-400 to-emerald-400"
-        subtitle="Score → outcome validation — does a high rating actually beat a low one?"
-      >
+    <PageShell
+      title="Alpha Analytics"
+      subtitle="Score → outcome validation — does a high rating actually beat a low one?"
+      actions={
         <button
           onClick={load}
           disabled={loading}
@@ -118,9 +116,8 @@ export default function AlphaPage() {
           <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
           Refresh
         </button>
-      </AppHeader>
-
-      <main className="max-w-6xl mx-auto px-6 py-6 space-y-6">
+      }
+    >
         {error && (
           <div className="bg-red-900/30 border border-red-700 text-red-300 rounded-lg px-4 py-3 text-sm">{error}</div>
         )}
@@ -292,7 +289,6 @@ export default function AlphaPage() {
             <p className="mt-2 text-slate-400 text-sm">Loading score validation…</p>
           </div>
         )}
-      </main>
-    </div>
+    </PageShell>
   );
 }

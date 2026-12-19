@@ -6,6 +6,7 @@ import { NewsFilter } from "./components/NewsFilter";
 import { NewsList } from "./components/NewsList";
 import { NewsDetail } from "./components/NewsDetail";
 import Link from "next/link";
+import { PageShell } from "@/components/PageShell";
 
 export default function NewsPage() {
   return (
@@ -105,20 +106,19 @@ function NewsPageContent() {
   };
 
   return (
-    <div className="news-page">
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="text-2xl font-bold">📰 News & Filings</h1>
-        <div className="flex gap-2">
-          <button
-            onClick={handleProcessAll}
-            disabled={loading}
-            className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50"
-          >
-            Process All Unprocessed
-          </button>
-        </div>
-      </div>
-      
+    <PageShell
+      title="News & Filings"
+      subtitle="Ingested articles and SEC filings feeding the sentiment pipeline"
+      actions={
+        <button
+          onClick={handleProcessAll}
+          disabled={loading}
+          className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50"
+        >
+          Process All Unprocessed
+        </button>
+      }
+    >
       <NewsFilter
         symbol={symbol}
         startDate={startDate}
@@ -148,6 +148,6 @@ function NewsPageContent() {
           onClose={handleCloseDetail}
         />
       )}
-    </div>
+    </PageShell>
   );
 }

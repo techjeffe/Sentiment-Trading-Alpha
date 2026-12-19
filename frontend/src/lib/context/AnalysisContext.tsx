@@ -13,6 +13,8 @@ interface AnalysisContextValue {
     configLoaded: boolean;
     triggerAnalysis: () => void;
     resetCountdown: () => void;
+    /** Pages that run an analysis themselves (Dashboard) report it here so the nav and auto-run see it. */
+    reportManualAnalyzing: (running: boolean) => void;
     /** The latest completed analysis result, updated when the auto-run finishes */
     latestResult: AnalysisResult | null;
 }
@@ -24,6 +26,7 @@ const AnalysisContext = createContext<AnalysisContextValue>({
     configLoaded: false,
     triggerAnalysis: () => { },
     resetCountdown: () => { },
+    reportManualAnalyzing: () => { },
     latestResult: null,
 });
 
@@ -37,7 +40,10 @@ export function AnalysisProvider({ children }: { children: React.ReactNode }) {
     const [config, setConfig] = useState<AppConfig>(DEFAULT_APP_CONFIG);
     const [configLoaded, setConfigLoaded] = useState(false);
     const [countdown, setCountdown] = useState(DEFAULT_APP_CONFIG.auto_run_interval_minutes * 60);
-    const [isAnalyzing, setIsAnalyzing] = useState(false);
+    const [autoAnalyzing, setIsAnalyzing] = useState(false);
+    const [manualAnalyzing, setManualAnalyzing] = useState(false);
+    const isAnalyzing = autoAnalyzing || manualAnalyzing;
+    const reportManualAnalyzing = useCallback((running: boolean) => setManualAnalyzing(running), []);
     const [latestResult, setLatestResult] = useState<AnalysisResult | null>(null);
 
     const countdownRef = useRef(countdown);
@@ -150,7 +156,7 @@ export function AnalysisProvider({ children }: { children: React.ReactNode }) {
     }, []);
 
     return (
-        <AnalysisContext.Provider value={{ countdown, isAnalyzing, config, configLoaded, triggerAnalysis, resetCountdown, latestResult }}>
+        <AnalysisContext.Provider value={{ countdown, isAnalyzing, config, configLoaded, triggerAnalysis, resetCountdown, reportManualAnalyzing, latestResult }}>
             {children}
         </AnalysisContext.Provider>
     );

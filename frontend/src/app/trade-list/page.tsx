@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Trash2, TrendingUp, TrendingDown, FileText, BarChart2, RefreshCw, Info } from "lucide-react";
 import { SourceDetailModal } from "./components/SourceDetailModal";
+import { PageShell } from "@/components/PageShell";
 
 interface TradingOpportunity {
   id: number;
@@ -245,25 +246,17 @@ export default function TradeListPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950">
-      <div className="max-w-7xl mx-auto px-6 py-8">
-        {/* Header */}
-        <div className="mb-8">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h1 className="text-3xl font-bold text-white mb-2 flex items-center gap-3">
-                <BarChart2 size={28} className="text-blue-400" />
-                Trade List & Watchlist
-                {newCount > 0 && (
-                  <span className="ml-2 px-3 py-1 bg-green-500 text-white text-sm font-bold rounded-full animate-pulse">
-                    {newCount} NEW
-                  </span>
-                )}
-              </h1>
-              <p className="text-slate-400">
-                Track and manage discovered trading opportunities
-              </p>
-            </div>
+    <PageShell
+      title="Trade List & Watchlist"
+      icon={<BarChart2 size={20} className="text-blue-400" />}
+      subtitle="Track and manage discovered trading opportunities"
+      actions={
+        <>
+          {newCount > 0 && (
+            <span className="px-3 py-1 bg-green-500 text-white text-xs font-bold rounded-full animate-pulse">
+              {newCount} NEW
+            </span>
+          )}
             <button
               onClick={runAnalyzeAll}
               disabled={analyzingAll}
@@ -280,8 +273,11 @@ export default function TradeListPage() {
             >
               {discovering ? "⏳ Discovering…" : "🔍 Discover New"}
             </button>
-          </div>
-          
+        </>
+      }
+    >
+      <div>
+        <div className="mb-8">
           {/* Info Box */}
           <div className="bg-blue-500/10 border border-blue-500/30 rounded-lg p-4 flex items-start gap-3">
             <Info size={20} className="text-blue-400 mt-0.5 shrink-0" />
@@ -566,6 +562,6 @@ export default function TradeListPage() {
           />
         )}
       </div>
-    </div>
+    </PageShell>
   );
 }

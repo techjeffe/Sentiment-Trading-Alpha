@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { AppHeader } from "@/components/AppHeader";
+import { PageShell } from "@/components/PageShell";
 
 function GlassCard({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
@@ -14,16 +14,11 @@ function GlassCard({ children, className = "" }: { children: React.ReactNode; cl
 
 export default function AboutPage() {
   return (
-    <div className="min-h-screen" style={{ backgroundColor: "#0f172a", color: "#f8fafc" }}>
-      <AppHeader
-        title="About Sentiment Trading Alpha"
-        titleSize="text-2xl"
-        subtitle="Builder notes, origin story, and the not-a-quant disclaimer"
-        maxWidth="max-w-5xl"
-        py="py-4"
-      />
-
-      <main className="max-w-5xl mx-auto px-6 py-10 space-y-6">
+    <PageShell
+      title="About"
+      subtitle="Builder notes, origin story, and the not-a-quant disclaimer"
+      narrow
+    >
         <GlassCard>
           <p className="text-[11px] uppercase tracking-[0.22em] text-emerald-300">The Builder</p>
           <h2 className="text-3xl font-black text-white mt-2">Jeff Eberhard</h2>
@@ -97,7 +92,6 @@ export default function AboutPage() {
             </div>
           </div>
         </GlassCard>
-      </main>
-    </div>
+    </PageShell>
   );
 }

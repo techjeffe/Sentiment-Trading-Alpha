@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useEffect } from "react";
-import { Activity, TrendingUp, FileText, Heart, Settings, BarChart3, Menu, X, Info, Search, List } from "lucide-react";
+import { Activity, TrendingUp, FileText, Heart, Settings, BarChart3, Menu, X, Search, List } from "lucide-react";
+import { useAnalysis } from "@/lib/context/AnalysisContext";
+import AutoRunCountdown from "@/components/AutoRunCountdown";
 
 type NavItem = {
   href: string;
@@ -18,36 +20,26 @@ const navItems: NavItem[] = [
   { href: "/alpha", label: "Alpha Analytics", icon: <BarChart3 size={16} /> },
   { href: "/news", label: "News & Filings", icon: <FileText size={16} /> },
   { href: "/trade-list", label: "Trade List", icon: <List size={16} /> },
-  { href: "/health", label: "System Health", icon: <Heart size={16} /> },
+  { href: "/discovery", label: "Discovery", icon: <Search size={16} /> },
+  { href: "/health", label: "Health", icon: <Heart size={16} /> },
   { href: "/admin", label: "Admin", icon: <Settings size={16} /> },
-  { href: "/about", label: "About", icon: <Info size={16} /> },
 ];
 
 export function GlobalNav() {
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [status, setStatus] = useState<"idle" | "analyzing" | "ready">("idle");
+  const { isAnalyzing, config, latestResult } = useAnalysis();
+  // "analyzing" covers both auto-runs and manual runs started on the Dashboard.
+  const status: "idle" | "analyzing" | "ready" = isAnalyzing
+    ? "analyzing"
+    : latestResult || config.last_analysis_completed_at
+      ? "ready"
+      : "idle";
 
   // Close mobile menu on route change
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [pathname]);
-
-  // Fetch system status for the indicator
-  useEffect(() => {
-    const fetchStatus = async () => {
-      try {
-        const res = await fetch("/api/config", { cache: "no-store" });
-        if (res.ok) {
-          const config = await res.json();
-          setStatus(config.last_analysis_id ? "ready" : "idle");
-        }
-      } catch {
-        // silent
-      }
-    };
-    fetchStatus();
-  }, []);
 
   const isActive = (href: string) => {
     if (href === "/") return pathname === "/";
@@ -79,8 +71,10 @@ export function GlobalNav() {
               <Link
                 key={item.href}
                 href={item.href}
+                title={item.label}
+                aria-label={item.label}
                 className={`
-                  flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition-all
+                  flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-all
                   ${isActive(item.href)
                     ? "bg-slate-800 text-white shadow-sm"
                     : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
@@ -88,7 +82,7 @@ export function GlobalNav() {
                 `}
               >
                 {item.icon}
-                <span>{item.label}</span>
+                <span className="hidden lg:inline">{item.label}</span>
                 {item.badge && (
                   <span className="ml-1 px-1.5 py-0.5 text-[10px] font-bold bg-blue-500/20 text-blue-400 rounded">
                     {item.badge}
@@ -100,8 +94,9 @@ export function GlobalNav() {
 
           {/* Status Indicator + Mobile Menu Toggle */}
           <div className="flex items-center gap-3">
+            <div className="hidden xl:block"><AutoRunCountdown /></div>
             {/* Status Badge */}
-            <div className="hidden sm:flex items-center gap-1.5">
+            <div className="hidden sm:flex items-center gap-1.5" title="Pipeline status">
               <div className={`
                 w-2 h-2 rounded-full
                 ${status === "analyzing" ? "bg-yellow-400 animate-pulse" : ""}
@@ -156,6 +151,7 @@ export function GlobalNav() {
               ))}
             </div>
 
+            <div className="mt-3 px-4"><AutoRunCountdown /></div>
             {/* Mobile Status */}
             <div className="flex items-center gap-2 mt-4 px-4 py-2 bg-slate-800/50 rounded-lg">
               <div className={`
