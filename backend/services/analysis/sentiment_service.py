@@ -1070,7 +1070,14 @@ class SentimentService:
         if normalized_signal == "LONG":
             return min(1.0, max(0.15, policy_score))
         if normalized_signal == "SHORT":
-            return max(-1.0, min(-0.15, -max(abs(bluster_score), policy_score)))
+            # Same blend the engine uses (sentiment_scoring.short_directional_blend):
+            # 40% bluster magnitude + 60% policy, so pure rhetoric can't produce
+            # a full-magnitude SHORT.
+            _blend = (self._L.get("sentiment_scoring", {}) or {}).get("short_directional_blend", {}) or {}
+            _bw = float(_blend.get("bluster_weight", 0.4))
+            _pw = float(_blend.get("policy_weight", 0.6))
+            _short_mag = abs(bluster_score) * _bw + policy_score * _pw
+            return max(-1.0, min(-0.15, -_short_mag))
 
         reasoning = (raw_reasoning or "").lower()
         positive_hints = ["bullish", "beneficiary", "re-rate higher", "rally", "positive for"]
