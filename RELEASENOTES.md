@@ -1,5 +1,9 @@
 # Release Notes
 
+## 🧭 Model pickers moved to Models & Providers; local models always listed (#109)
+
+- **Admin → Setup → Models & Providers** now contains everything about models: provider/key/URL (LLM Configuration), then **Analysis depth** and the **Stage 1 / Stage 2 model pickers** (Model Orchestration). They used to be under *Strategy → Risk Profile & Pipeline*, which is why there was nowhere obvious to set a model. *Risk Profile & Pipeline* keeps risk profile, red-team review, article volume and parallel slots. Admin search keywords and the per-section "unsaved" dot follow the move.
+- **Bug fixed:** "No Ollama models detected" with Ollama running. Local models were only fetched when the *saved* backend was Ollama; with a cloud backend saved the list was always empty. Ollama is now always queried (cloud models were already independent), so the pickers show both while you switch between Local and Cloud. The empty-state message is now backend-aware instead of always saying Ollama.
 ## 🔧 `.env` no longer overwrites model / URL settings saved in Admin (#107)
 
 - **Bug fixed:** `OPENAI_MODEL`, `OPENAI_BASE_URL`, `OLLAMA_URL` and `INFERENCE_BACKEND` from `.env` were re-applied on **every config read**, so a model, cloud URL or Ollama URL saved in Admin reverted immediately (it looked like the model could not be changed).

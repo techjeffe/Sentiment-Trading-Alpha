@@ -6,7 +6,7 @@ import { AppConfig } from "@/lib/utils/config-normalizer";
 type ModelsSectionProps = {
     config: AppConfig;
     setConfig: React.Dispatch<React.SetStateAction<AppConfig>>;
-    hasAdvancedCustomizations: boolean;
+    hasAdvancedCustomizations?: boolean;
     depthOptions: Array<{
         key: AppConfig["rss_article_detail_mode"];
         label: string;
@@ -66,7 +66,7 @@ export function ModelsSection({ config, setConfig, hasAdvancedCustomizations, de
             <div>
                 <h2 className="text-sm font-semibold text-slate-200">Model Orchestration</h2>
                 <p className="text-xs text-slate-400 mt-1">
-                    Model selection follows the depth setting chosen above.
+                    Pick the analysis depth, then the model(s) for each stage. Provider, API key and URL are in LLM Configuration above.
                 </p>
             </div>
 
@@ -87,6 +87,28 @@ export function ModelsSection({ config, setConfig, hasAdvancedCustomizations, de
                 {!hasLocal && !hasCloud && (
                     <span className="text-amber-400 italic text-xs">{noModelsMessage}</span>
                 )}
+            </div>
+
+            {/* Analysis depth: decides whether one model or two (Stage 1 + Stage 2) is needed */}
+            <div>
+                <p className="text-xs text-slate-400 mb-3">Analysis depth &amp; pipeline mode</p>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {depthOptions.map((option) => (
+                        <button
+                            key={option.key}
+                            type="button"
+                            onClick={() => setConfig((c) => ({ ...c, rss_article_detail_mode: option.key }))}
+                            className={`rounded-xl border px-4 py-3 text-left transition-colors ${config.rss_article_detail_mode === option.key
+                                ? "border-blue-400 bg-blue-500/10 text-blue-100"
+                                : "border-slate-800 bg-slate-950/60 text-slate-300"
+                                }`}
+                        >
+                            <p className="text-sm font-semibold">{option.label}</p>
+                            <p className="mt-0.5 text-xs text-slate-400 font-medium">{option.tagline}</p>
+                            <p className="mt-1.5 text-xs text-slate-400">{option.pipeline}</p>
+                        </button>
+                    ))}
+                </div>
             </div>
 
             {hasModels ? (
