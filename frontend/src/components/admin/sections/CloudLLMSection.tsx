@@ -919,7 +919,9 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                                 setIsTesting(true);
                                 setTestResult(null);
                                 try {
-                                    const res = await fetch("/api/ollama/status", { cache: "no-store" });
+                                    // Test the local backend selected on screen, not the saved (possibly cloud) one.
+                                    const localBackend = config.local_provider === "ollama" ? "ollama" : "vllm";
+                                    const res = await fetch(`/api/ollama/status?backend=${localBackend}`, { cache: "no-store" });
                                     const data = await res.json();
                                     if (data.reachable) {
                                         const modelCount = data.available_models?.length ?? 0;

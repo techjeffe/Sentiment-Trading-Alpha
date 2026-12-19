@@ -1,5 +1,9 @@
 # Release Notes
 
+## 🔌 Local "Test Connection" tests Local (#111)
+
+- **Bug fixed:** with Local selected (not yet saved) and a cloud backend saved, Test Connection reported OpenRouter's catalog ("439 models, active: aion-labs/aion-2.0"). It now tests the backend implied by the selected local provider (Ollama, or vLLM for the others) via a validated `backend` query param on `/ollama/status`. It uses the **saved** URL for that backend (no URL is accepted on this unauthenticated route), so save URL edits before testing.
+
 ## 🎯 Trade List score now respects evidence age and the analysis verdict; Start Trading runs the engine (#99)
 
 - **Bug fixed:** INBX scored 70 with a Neutral/HOLD "stale, already priced" rationale, and TSN scored 70 with `UNRELATED` exposure, 5% confidence and HOLD. The rating counted evidence volume only: news was scored as a fixed 24h old whatever its age, and the analysis verdict never reached the score.
