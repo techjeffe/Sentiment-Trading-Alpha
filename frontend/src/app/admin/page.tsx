@@ -51,6 +51,7 @@ import { RemoteSnapshotSection } from "@/components/admin/sections/RemoteSnapsho
 import { BrokerageSection } from "@/components/admin/sections/BrokerageSection";
 import { PriceHistorySection } from "@/components/admin/sections/PriceHistorySection";
 import { CloudLLMSection } from "@/components/admin/sections/CloudLLMSection";
+import { ModelsSection } from "@/components/admin/sections/ModelsSection";
 
 // Modals
 import { DangerZoneModal } from "@/components/admin/modals/DangerZoneModal";
@@ -234,12 +235,12 @@ export default function AdminPage() {
         ];
     // Grouped by what the operator is trying to do (not by implementation).
     const sectionOptions = [
-        { group: "Setup", value: "models", label: "Models & Providers", description: "Which models run each stage, local vs. cloud, and API keys.", live: false,
-          keywords: "model provider ollama openai cloud local vllm inference api key extraction reasoning backend url" },
+        { group: "Setup", value: "models", label: "Models & Providers", description: "Provider, API key, analysis depth and the model for each stage.", live: false,
+          keywords: "model provider ollama openai cloud local vllm inference api key extraction reasoning backend url analysis depth light normal detailed pipeline mode stage 1 stage 2" },
         { group: "Setup", value: "symbols", label: "Symbols & Feeds", description: "Tracked symbols, custom names, and news feed sources.", live: false,
           keywords: "tracked symbols tickers rss feeds news sources aliases custom feed articles lookback" },
-        { group: "Strategy", value: "overview", label: "Risk Profile & Pipeline", description: "Risk profile, analysis depth, and pipeline mode.", live: true,
-          keywords: "risk profile conservative standard crazy analysis depth light normal detailed pipeline red team backtest web research parallel slots posts materiality entry threshold stop loss" },
+        { group: "Strategy", value: "overview", label: "Risk Profile & Pipeline", description: "Risk profile, red-team review, article volume and parallel slots.", live: true,
+          keywords: "risk profile conservative standard crazy red team backtest web research parallel slots posts materiality entry threshold stop loss" },
         { group: "Strategy", value: "execution", label: "Entry, Exit & Sizing Rules", description: "Regime throttle, overnight de-risk, cooldowns, take-profit and IC sizing.", live: true,
           keywords: "regime throttle overnight de-risk cooldown ic sizing take profit execution rules vol volatility sizing hysteresis" },
         { group: "Safety & Live", value: "trading", label: "Live Trading & Safety Limits", description: "Arm or disarm Live, order limits, session guardrails and trailing stops.", live: true,
@@ -268,7 +269,7 @@ export default function AdminPage() {
         local_models: "models", local_provider: "models", openai_model: "models", reasoning_model: "models",
         ollama_url: "models", openai_base_url: "models", vllm_url: "models",
         custom_symbols: "symbols", custom_rss_feed_labels: "symbols", custom_rss_feeds: "symbols", enabled_rss_feeds: "symbols",
-        lookback_days: "symbols", max_posts: "symbols", rss_article_detail_mode: "symbols", rss_article_limits: "symbols",
+        lookback_days: "symbols", max_posts: "symbols", rss_article_detail_mode: "models", rss_article_limits: "symbols",
         rss_articles_per_feed: "symbols", symbol_company_aliases: "symbols", symbol_prompt_overrides: "symbols",
         symbol_proxy_terms: "symbols", tracked_symbols: "symbols",
         auto_run_enabled: "system", auto_run_interval_minutes: "system", data_ingestion_interval_seconds: "system",
@@ -1269,7 +1270,7 @@ export default function AdminPage() {
                             <OverviewSection
                                 config={config} setConfig={setConfig}
                                 isAdvancedMode={isAdvancedMode}
-                                riskOptions={riskOptions} depthOptions={depthOptions}
+                                riskOptions={riskOptions}
                                 onSelectRiskProfile={handleSelectRiskProfile}
                             />
                         )}
@@ -1343,11 +1344,18 @@ export default function AdminPage() {
                             </>
                         )}
                         {selectedSection === "models" && (
-                            <CloudLLMSection
-                                config={config}
-                                setConfig={setConfig}
-                                isAdvancedMode={isAdvancedMode}
-                            />
+                            <>
+                                <CloudLLMSection
+                                    config={config}
+                                    setConfig={setConfig}
+                                    isAdvancedMode={isAdvancedMode}
+                                />
+                                <ModelsSection
+                                    config={config}
+                                    setConfig={setConfig}
+                                    depthOptions={depthOptions}
+                                />
+                            </>
                         )}
                         {selectedSection === "system" && (
                             <>

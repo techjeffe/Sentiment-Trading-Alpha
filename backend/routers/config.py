@@ -69,9 +69,12 @@ def _fetch_models_from_backends(config, override_base_url: Optional[str] = None,
     # Determine the inference backend
     backend = str(getattr(config, "inference_backend", "ollama") or "ollama").strip().lower()
 
-    # 1. Local models - depends on the backend type
-    if backend == "ollama":
-        # Ollama backend: use Ollama API
+    # 1. Local models - depends on the backend type. Ollama is also the default
+    # local source when the saved backend is cloud ("openai"): the Admin model
+    # pickers must list local models in hybrid setups and while the user is
+    # looking at Local before saving (otherwise they get "no Ollama models").
+    if backend not in ("omlx", "vllm"):
+        # Ollama: use Ollama API
         try:
             ollama_db_url = str(getattr(config, "ollama_url", "") or "").strip()
             ollama_url_param = ollama_db_url if ollama_db_url else None

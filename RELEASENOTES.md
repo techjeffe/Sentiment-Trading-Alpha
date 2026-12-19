@@ -1,5 +1,10 @@
 # Release Notes
 
+## 🧭 Model pickers moved to Models & Providers; local models always listed (#109)
+
+- **Admin → Setup → Models & Providers** now contains everything about models: provider/key/URL (LLM Configuration), then **Analysis depth** and the **Stage 1 / Stage 2 model pickers** (Model Orchestration). They used to be under *Strategy → Risk Profile & Pipeline*, which is why there was nowhere obvious to set a model. *Risk Profile & Pipeline* keeps risk profile, red-team review, article volume and parallel slots. Admin search keywords and the per-section "unsaved" dot follow the move.
+- **Bug fixed:** "No Ollama models detected" with Ollama running. Local models were only fetched when the *saved* backend was Ollama; with a cloud backend saved the list was always empty. Ollama is now always queried (cloud models were already independent), so the pickers show both while you switch between Local and Cloud. The empty-state message is now backend-aware instead of always saying Ollama.
+
 ## 🎯 Trade List score now respects evidence age and the analysis verdict; Start Trading runs the engine (#99)
 
 - **Bug fixed:** INBX scored 70 with a Neutral/HOLD "stale, already priced" rationale, and TSN scored 70 with `UNRELATED` exposure, 5% confidence and HOLD. The rating counted evidence volume only: news was scored as a fixed 24h old whatever its age, and the analysis verdict never reached the score.
