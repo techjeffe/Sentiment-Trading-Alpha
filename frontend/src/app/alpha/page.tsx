@@ -80,7 +80,12 @@ export default function AlphaPage() {
       const res = await fetch("/api/alpha/score-validation", { cache: "no-store" });
       if (!res.ok) {
         setData(null);
-        setError("Backend unreachable — is the API running on port 8000?");
+        const body = await res.json().catch(() => ({}));
+        setError(
+          res.status === 503
+            ? "Backend unreachable — is the API running on port 8000?"
+            : `Failed to load score validation: ${body?.error || res.statusText || res.status}`
+        );
         return;
       }
       const json = await res.json();

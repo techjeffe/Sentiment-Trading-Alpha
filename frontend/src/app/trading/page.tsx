@@ -223,6 +223,21 @@ function fmtDate(iso: string | null) {
     });
 }
 
+// Orders tab: weekday + date + time (+ year when not the current year).
+function fmtOrderTime(iso: string | null | undefined) {
+    if (!iso) return "—";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "—";
+    return d.toLocaleString(undefined, {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        ...(d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" as const } : {}),
+        hour: "2-digit",
+        minute: "2-digit",
+    });
+}
+
 function SessionBadge({ session }: { session: string }) {
     const map: Record<string, string> = {
         open: "bg-emerald-500/10 text-emerald-300 border-emerald-500/20",
@@ -651,6 +666,8 @@ function TradingPageContent() {
         }
     };
 
+    const [closeNotice, setCloseNotice] = useState<string | null>(null);
+
     const handleCloseAlpacaPosition = async (symbol: string) => {
         if (!confirm(`Are you sure you want to close the live position for ${symbol}?`)) return;
         try {
@@ -663,8 +680,15 @@ function TradingPageContent() {
                 const errorData = await res.json().catch(() => ({ error: res.statusText }));
                 throw new Error(errorData.error || "Failed to close position");
             }
+            const data = await res.json().catch(() => ({}));
             await load();
             await loadAlpaca(); // Reload Alpaca data immediately to reflect the change
+            if (data?.pending) {
+                setCloseNotice(`Close order for ${symbol} accepted and pending fill. Track it on the Orders tab.`);
+                setSubTab("orders");
+            } else {
+                setCloseNotice(null);
+            }
         } catch (err: any) {
             alert(err.message);
         }
@@ -1673,6 +1697,12 @@ function TradingPageContent() {
                 )}
 
                 {/* Alpaca order log */}
+                {subTab === "orders" && closeNotice && (
+                    <div className="mb-3 rounded-lg border border-sky-600/40 bg-sky-900/20 px-4 py-3 text-xs text-sky-200 flex items-center gap-3">
+                        <span>{closeNotice}</span>
+                        <button type="button" onClick={() => setCloseNotice(null)} className="ml-auto text-sky-300 hover:text-white">Dismiss</button>
+                    </div>
+                )}
                 {subTab === "orders" && alpacaOrders.length === 0 && (
                     <div className="rounded-xl border border-white/8 px-5 py-6 flex items-center gap-3 text-slate-400 text-sm" style={{ background: "rgba(30,41,59,0.7)" }}>
                         <Minus size={16} /> No broker orders yet
@@ -1766,8 +1796,8 @@ function TradingPageContent() {
                                                         {order.trading_mode}
                                                     </span>
                                                 </td>
-                                                <td className="px-4 py-3 text-slate-400">{fmtDate(order.submitted_at)}</td>
-                                                <td className="px-4 py-3 text-slate-400">{order.filled_at ? fmtDate(order.filled_at) : "—"}</td>
+                                                <td className="px-4 py-3 text-slate-400">{fmtOrderTime(order.submitted_at ?? order.created_at)}</td>
+                                                <td className="px-4 py-3 text-slate-400">{fmtOrderTime(order.filled_at)}</td>
                                             </tr>
                                         );
                                     })}

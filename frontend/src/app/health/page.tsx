@@ -147,7 +147,7 @@ export default function HealthPage() {
                 {loading ? "Loading..." : overallStatus}
               </div>
               <p className="text-slate-400 mt-4 text-sm">
-                Version {health?.version || "1.0.0"} {health?.timestamp ? `• Updated ${new Date(health.timestamp).toLocaleTimeString()}` : ""}
+                Version {health?.version || "1.1.0"} {health?.timestamp ? `• Updated ${new Date(health.timestamp).toLocaleTimeString()}` : ""}
               </p>
             </div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 lg:min-w-[34rem]">
