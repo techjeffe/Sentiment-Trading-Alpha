@@ -1,5 +1,10 @@
 # Release Notes
 
+## 🕒 Orders tab: Date / Time column first, newest on top (#87)
+
+- **Date / Time** (weekday, date, time) is now the first column instead of being at the far right of a scrolling table.
+- Default sort is **newest first** with the arrow shown on the header, and the header line says "sorted by time, newest first". The sort key falls back to created time, so error/skipped rows without a submit time sort correctly instead of sinking to the bottom.
+
 ## 🧭 Discovery page folded into Trade List (#85)
 
 - **Removed `/discovery`** and its nav entry; `/discovery` now redirects to `/trade-list`. Trade List's **Discover new** already ran the same scan and auto-adds results.
