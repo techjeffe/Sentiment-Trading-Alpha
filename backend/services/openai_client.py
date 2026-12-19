@@ -88,6 +88,30 @@ def _validate_base_url(base_url: str) -> str:
     return url
 
 
+APP_NAME = "Sentiment Trading Alpha"
+APP_URL = "https://github.com/techjeffe/Sentiment-Trading-Alpha"
+
+
+def _is_openrouter(base_url: str) -> bool:
+    host = (urlparse(str(base_url or "")).hostname or "").lower()
+    return host == "openrouter.ai" or host.endswith(".openrouter.ai")
+
+
+def _auth_headers(api_key: str, base_url: str, *, json_body: bool = False) -> Dict[str, str]:
+    """Request headers; adds OpenRouter app attribution (HTTP-Referer / X-Title).
+
+    OpenRouter uses these to show which app is spending tokens. They are only
+    sent to openrouter.ai so other providers don't receive them.
+    """
+    headers = {"Authorization": f"Bearer {api_key}"}
+    if json_body:
+        headers["Content-Type"] = "application/json"
+    if _is_openrouter(base_url):
+        headers["HTTP-Referer"] = APP_URL
+        headers["X-Title"] = APP_NAME
+    return headers
+
+
 def _clean_json_response(content: str) -> str:
     """Clean LLM response content to extract valid JSON.
     
@@ -153,10 +177,7 @@ def call_openai_chat_sync(
     # system-level instructions and the user input.
     messages = _build_chat_messages(prompt)
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = _auth_headers(api_key, base_url, json_body=True)
 
     session = requests.Session()
 
@@ -342,7 +363,7 @@ def list_openai_models(
     try:
         resp = requests.get(
             f"{root}/v1/models",
-            headers={"Authorization": f"Bearer {api_key}"},
+            headers=_auth_headers(api_key, root),
             timeout=timeout,
         )
         if resp.status_code in (401, 403):
@@ -378,7 +399,7 @@ def get_openai_status(
     """
     base_url = _validate_base_url(base_url)
     models_url = f"{base_url.rstrip('/')}/v1/models"
-    headers = {"Authorization": f"Bearer {api_key}"}
+    headers = _auth_headers(api_key, base_url)
 
     try:
         response = requests.get(models_url, headers=headers, timeout=timeout)

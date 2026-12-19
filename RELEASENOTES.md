@@ -1,5 +1,9 @@
 # Release Notes
 
+## 🏷 OpenRouter now sees which app is using the tokens (#101)
+
+- Requests to `openrouter.ai` (chat completions, model list, status check) now send `X-Title: Sentiment Trading Alpha` and `HTTP-Referer` (the project's GitHub URL), so usage is attributed to the app in your OpenRouter dashboard. Other providers (OpenAI, custom, local) do not receive these headers. No config or migration needed.
+
 ## 🎯 Trade List score now respects evidence age and the analysis verdict; Start Trading runs the engine (#99)
 
 - **Bug fixed:** INBX scored 70 with a Neutral/HOLD "stale, already priced" rationale, and TSN scored 70 with `UNRELATED` exposure, 5% confidence and HOLD. The rating counted evidence volume only: news was scored as a fixed 24h old whatever its age, and the analysis verdict never reached the score.
