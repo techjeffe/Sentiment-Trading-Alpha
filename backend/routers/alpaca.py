@@ -11,7 +11,12 @@ from sqlalchemy.orm import Session
 
 from database.engine import get_db
 from security import require_admin_token
-from services.alpaca_broker import get_broker_from_keychain, poll_unfilled_orders
+from services.alpaca_broker import (
+    _record_alpaca_order,
+    _record_alpaca_order_error,
+    get_broker_from_keychain,
+    poll_unfilled_orders,
+)
 from services.app_config import get_or_create_app_config, update_app_config
 from services.secret_store import (
     clear_alpaca_secrets,
@@ -183,19 +188,49 @@ async def close_alpaca_position(
     symbol: str,
     mode: Optional[str] = Query(default=None, pattern="^(paper|live)$"),
     _admin: None = Depends(require_admin_token),
+    db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Close an open Alpaca position for the given symbol."""
+    """Close an open Alpaca position for the given symbol.
+
+    The closing order is recorded in alpaca_orders so it shows on the Orders tab
+    and is picked up by the fill poller.
+    """
     broker = get_broker_from_keychain(mode=mode)
     if broker is None:
         slot = f" for {mode}" if mode else ""
         raise HTTPException(status_code=400, detail=f"Alpaca API keys not configured{slot}")
+    sym = symbol.upper()
     try:
-        result = broker.close_position(symbol)
-        if isinstance(result, dict):
-            result["trading_mode"] = broker.mode
-        return {"ok": True, "result": result}
+        result = broker.close_position(sym)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
+        detail = str(exc)
+        resp = getattr(exc, "response", None)
+        if resp is not None:
+            body = (getattr(resp, "text", "") or "").strip()
+            if body:
+                detail = f"{resp.status_code} {body}"
+        # Manual closes bypass the dispatcher, so log the failure here or the
+        # Orders tab (which reads alpaca_orders) never shows that anything happened.
+        _record_alpaca_order_error(db, None, "sell", sym, None, f"Manual close failed: {detail}", broker.mode)
+        raise HTTPException(status_code=502, detail=detail)
+
+    if isinstance(result, dict):
+        result["trading_mode"] = broker.mode
+        if result.get("id"):
+            _record_alpaca_order(
+                db, None, str(result.get("side") or "sell"), sym, None,
+                _to_float(result.get("qty")), result, broker.mode,
+                raw_context={"source": "manual_close"},
+            )
+            return {"ok": True, "pending": result.get("status") not in {"filled"}, "result": result}
+    return {"ok": True, "pending": False, "result": result}
+
+
+def _to_float(value: Any) -> Optional[float]:
+    try:
+        return float(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
 
 
 # ── Order log ─────────────────────────────────────────────────────────────────

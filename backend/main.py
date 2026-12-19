@@ -838,7 +838,7 @@ to generate trading signals for 3x leveraged ETFs (USO, BITO).
 - Single-button dashboard for rapid execution
 - Risk management with stop-loss and position sizing
     """,
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
@@ -984,7 +984,7 @@ async def health_check():
     return {
         "status": overall_status,
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "version": "1.0.0",
+        "version": "1.1.0",
         "database_status": db_status,
         "runtime": {
             "started_at": runtime.get("started_at"),
