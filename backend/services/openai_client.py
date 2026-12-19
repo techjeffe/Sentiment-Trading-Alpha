@@ -12,6 +12,7 @@ Supports:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -366,10 +367,18 @@ def list_openai_models(
     return {"models": [], "error": f"{root} returned no models."}
 
 
+# Inference-probe results, keyed (root, sha256(key), model). A probe is a real
+# billable chat call, and status is polled by the UI, so don't repeat it.
+_INFERENCE_PROBE_CACHE: Dict[Any, Any] = {}
+_PROBE_OK_TTL_SECONDS = 600.0
+_PROBE_FAIL_TTL_SECONDS = 60.0
+
+
 def get_openai_status(
     api_key: str,
     base_url: str = "https://api.openai.com/v1",
     timeout: int = 3,
+    model: str = "",
 ) -> Dict[str, Any]:
     """Check reachability and list available models from an OpenAI-compatible API.
 
@@ -386,44 +395,59 @@ def get_openai_status(
         data = response.json()
 
         available_models: List[str] = []
-        for model in data.get("data", []):
-            model_id = str(model.get("id", "") or "").strip()
+        for entry in data.get("data", []):
+            model_id = str(entry.get("id", "") or "").strip()
             if model_id:
                 available_models.append(model_id)
         available_models.sort()
 
         # ── Verify actual inference capability ──────────────────────────
         # Listing models only requires a read-only key; chat completions
-        # require a write-capable key. Test with a minimal prompt to confirm
-        # the key can actually do inference (the operation that matters).
+        # require a write-capable key. Probe with a 1-token prompt against the
+        # CONFIGURED model only. Never pick a model from the provider's catalog:
+        # that bills a model the app doesn't use (on OpenRouter the first model
+        # alphabetically is aion-labs/aion-2.0). With no configured model the
+        # probe is skipped. Results are cached so status polling costs nothing.
         inference_ok = False
         inference_error = ""
-        chat_url = f"{base_url.rstrip('/')}/v1/chat/completions"
-        try:
-            chat_resp = requests.post(
-                chat_url,
-                json={
-                    "model": available_models[0] if available_models else "gpt-4o-mini",
-                    "messages": [{"role": "user", "content": "Hi"}],
-                    "max_tokens": 1,
-                },
-                headers=headers,
-                timeout=timeout,
-            )
-            if chat_resp.status_code == 200:
-                inference_ok = True
-            elif chat_resp.status_code == 401:
-                inference_error = "Authentication failed — API key may be read-only or invalid for chat completions. Check your API key."
-            elif chat_resp.status_code == 404:
-                inference_error = f"Model not found for inference. Verify the model name."
+        probe_model = str(model or os.getenv("OPENAI_MODEL", "")).strip()
+        if not probe_model:
+            inference_error = ""  # skipped: nothing configured to test
+        else:
+            cache_key = (base_url.rstrip("/"), hashlib.sha256(str(api_key).encode("utf-8")).hexdigest(), probe_model)
+            cached_probe = _INFERENCE_PROBE_CACHE.get(cache_key)
+            now_probe = time.monotonic()
+            if cached_probe and now_probe < cached_probe[0]:
+                inference_ok, inference_error = cached_probe[1], cached_probe[2]
             else:
+                chat_url = f"{base_url.rstrip('/')}/v1/chat/completions"
                 try:
-                    err_body = chat_resp.json()
-                    inference_error = str(err_body.get("error", {}).get("message", chat_resp.text[:200]))
-                except Exception:
-                    inference_error = chat_resp.text[:200]
-        except Exception as exc:
-            inference_error = str(exc)[:200]
+                    chat_resp = requests.post(
+                        chat_url,
+                        json={
+                            "model": probe_model,
+                            "messages": [{"role": "user", "content": "Hi"}],
+                            "max_tokens": 1,
+                        },
+                        headers=headers,
+                        timeout=timeout,
+                    )
+                    if chat_resp.status_code == 200:
+                        inference_ok = True
+                    elif chat_resp.status_code == 401:
+                        inference_error = "Authentication failed — API key may be read-only or invalid for chat completions. Check your API key."
+                    elif chat_resp.status_code == 404:
+                        inference_error = f"Model '{probe_model}' not found for inference. Verify the model name."
+                    else:
+                        try:
+                            err_body = chat_resp.json()
+                            inference_error = str(err_body.get("error", {}).get("message", chat_resp.text[:200]))
+                        except Exception:
+                            inference_error = chat_resp.text[:200]
+                except Exception as exc:
+                    inference_error = str(exc)[:200]
+                ttl = _PROBE_OK_TTL_SECONDS if inference_ok else _PROBE_FAIL_TTL_SECONDS
+                _INFERENCE_PROBE_CACHE[cache_key] = (now_probe + ttl, inference_ok, inference_error)
 
         return {
             "reachable": True,
