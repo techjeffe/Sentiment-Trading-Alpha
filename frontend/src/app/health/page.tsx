@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { AppHeader } from "@/components/AppHeader";
+import { PageShell } from "@/components/PageShell";
 
 type DataPullEvent = {
   status: string;
@@ -135,16 +135,10 @@ export default function HealthPage() {
   const autoRunCountdown = `${Math.floor(autoRunSeconds / 60)}:${String(autoRunSeconds % 60).padStart(2, "0")}`;
 
   return (
-    <div className="min-h-screen" style={{ backgroundColor: "#0f172a", color: "#f8fafc" }}>
-      <AppHeader
-        title="System Health"
-        titleSize="text-2xl"
-        titleGradient="from-emerald-400 to-cyan-300"
-        subtitle="Live runtime, model, and data-pull status for Sentiment Trading Alpha"
-        py="py-4"
-      />
-
-      <main className="max-w-6xl mx-auto px-6 py-10 space-y-6">
+    <PageShell
+      title="System Health"
+      subtitle="Live runtime, model, and data-pull status for Sentiment Trading Alpha"
+    >
         <GlassCard>
           <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
             <div>
@@ -279,7 +273,6 @@ export default function HealthPage() {
             )}
           </div>
         </GlassCard>
-      </main>
-    </div>
+    </PageShell>
   );
 }

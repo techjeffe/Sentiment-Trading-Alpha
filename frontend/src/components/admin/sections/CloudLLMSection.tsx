@@ -550,6 +550,44 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                 </p>
             </div>
 
+            {/* ── Current setup at a glance ──────────────────────────── */}
+            {(() => {
+                const backend = config.inference_backend;
+                const runsLocal = backend !== "openai";
+                const em = config.extraction_model?.trim();
+                const rm = config.reasoning_model?.trim();
+                const stageText = em && rm ? `${em} → ${rm}` : (em || rm || config.openai_model || "default model");
+                const provider = config.cloud_provider || "openai";
+                const cloudState = !secrets.configured
+                    ? { dot: "bg-slate-500", text: `No ${provider} API key saved` }
+                    : cloudModelsError && cloudModels.length === 0
+                        ? { dot: "bg-amber-400", text: cloudModelsError }
+                        : cloudModels.length > 0
+                            ? { dot: "bg-emerald-400", text: `${provider} key saved · ${cloudModels.length} models available` }
+                            : { dot: "bg-slate-500", text: isLoadingCloudModels ? "Checking models…" : `${provider} key saved` };
+                return (
+                    <div className="rounded-xl border border-slate-700/60 bg-slate-950/60 p-4 space-y-2 text-xs">
+                        <p className="text-[10px] uppercase tracking-wider text-slate-500">Current setup</p>
+                        <div className="flex items-start gap-2">
+                            <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${runsLocal ? "bg-emerald-400" : "bg-blue-400"}`} />
+                            <p className="text-slate-300">
+                                <span className="font-medium text-white">Pipeline runs on {runsLocal ? `local ${backend}` : `cloud (${provider})`}</span>
+                                <span className="text-slate-500"> · {stageText}</span>
+                            </p>
+                        </div>
+                        <div className="flex items-start gap-2">
+                            <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${cloudState.dot}`} />
+                            <p className="text-slate-400">{cloudState.text}</p>
+                        </div>
+                        {runsLocal && secrets.configured && (
+                            <p className="text-slate-500 pl-4">
+                                Cloud models are available to pick per stage in <strong className="text-slate-300">Model Orchestration</strong>, but nothing uses the cloud until you select one there or switch the backend to cloud.
+                            </p>
+                        )}
+                    </div>
+                );
+            })()}
+
             {/* ── Cloud / Local Toggle ───────────────────────────────── */}
             <div>
                 <p className="text-xs text-slate-400 mb-3">API mode</p>

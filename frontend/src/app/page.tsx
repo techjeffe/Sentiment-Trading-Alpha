@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState, useEffect, useRef, useCallback, useMemo, Fragment } from "react";
-import { Activity, WifiOff, ArrowRight, TrendingUp, TrendingDown, Minus, Clock } from "lucide-react";
+import { Activity, WifiOff, ArrowRight, TrendingUp, TrendingDown, Minus, Clock, SlidersHorizontal, X } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
 // Types
@@ -50,7 +50,7 @@ import TradeExecutionModal from "@/components/Dashboard/TradeExecutionModal";
 import ActualTradeComparisonCard from "@/components/Dashboard/ActualTradeComparisonCard";
 import { useTimezone } from "@/lib/timezone";
 import { useAnalysis } from "@/lib/context/AnalysisContext";
-import { AppHeader } from "@/components/AppHeader";
+import { PageShell } from "@/components/PageShell";
 
 const RECENT_ANALYSIS_TIMES_KEY = "recentAnalysisTimes";
 const MAX_RECENT_ANALYSIS_TIMES = 12;
@@ -512,7 +512,13 @@ export default function Home() {
     }, [restoreLastViewedResult]);
 
     // When the auto-run in the provider completes, promote its result to the hero.
-    const { countdown: ctxCountdown, latestResult: ctxLatestResult } = useAnalysis();
+    const { countdown: ctxCountdown, latestResult: ctxLatestResult, reportManualAnalyzing } = useAnalysis();
+    // Tell the global nav (and the auto-run timer) when a manual run is in flight.
+    useEffect(() => {
+        reportManualAnalyzing(isAnalyzing);
+        return () => reportManualAnalyzing(false);
+    }, [isAnalyzing, reportManualAnalyzing]);
+    const [settingsOpen, setSettingsOpen] = useState(false);
     useEffect(() => {
         if (ctxLatestResult && !isAnalyzing) {
             setResult(ctxLatestResult);
@@ -645,253 +651,99 @@ export default function Home() {
         setSelectedRecommendation(null);
     }, [fetchPnl, selectedTrade]);
 
+    const analyzeButton = (
+        <button onClick={handleAnalyze} disabled={isAnalyzing}
+            className={`py-2 px-4 rounded-lg font-bold text-sm flex items-center gap-2 transition-colors ${isAnalyzing ? "bg-slate-700 cursor-not-allowed text-slate-400" : "bg-blue-600 hover:bg-blue-500 text-white"}`}>
+            {isAnalyzing ? <><Activity size={14} className="animate-spin" /> Analyzing…</> :
+                result ? <>Run Again <ArrowRight size={14} /></> :
+                    <>Analyze Market <ArrowRight size={14} /></>}
+        </button>
+    );
+    const tabIds = ["signal", "history", "compare", ...(advancedMode ? ["debug"] : [])] as ("signal" | "history" | "compare" | "debug")[];
+    const tabLabels: Record<string, string> = { signal: "Signal", history: "History", compare: "Compare", debug: "Debug" };
+
     return (
-        <div className="min-h-screen" style={{ backgroundColor: "#0f172a", color: "#f8fafc" }}>
-
-            {/* ── Header ── */}
-            <AppHeader
-                titleSlot={
-                    <button type="button" onClick={() => setActiveTab("signal")} className="text-left shrink-0">
-                        <h1 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-emerald-400">
-                            Sentiment Trading Alpha
-                        </h1>
-                        <p className="text-slate-500 text-xs mt-0.5">{trackedSymbols.join(" · ")} | Geopolitical Sentiment Pipeline</p>
-                    </button>
-                }
-            />
-
-            <main className="max-w-6xl mx-auto px-6 py-8">
-                {/* ── Tab navigation ── */}
-                <nav className="flex items-center gap-1 rounded-xl p-1 mb-6 w-fit" style={{ background: "rgba(15,23,42,0.8)", border: "1px solid rgba(255,255,255,0.06)" }}>
-                    {(["signal", "history", "compare", ...(advancedMode ? ["debug"] : [])] as ("signal" | "history" | "compare" | "debug")[]).map((tab) => {
-                        const labels: Record<string, string> = { signal: "Signal", history: "History", compare: "Compare", debug: "Debug" };
-                        const isActive = activeTab === tab;
-                        const hasDot = tab === "compare" && hasCompareResults;
-                        return (
-                            <button
-                                key={tab}
-                                type="button"
-                                onClick={() => setActiveTab(tab)}
-                                className={`flex items-center gap-1.5 rounded-lg py-1.5 px-3 text-xs font-semibold transition-colors ${isActive ? "bg-slate-700 text-white shadow-sm" : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-                                    }`}
-                            >
-                                {labels[tab]}
-                                {hasDot && <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0" />}
-                            </button>
-                        );
-                    })}
-                    <div className="w-px h-5 bg-slate-700/60 mx-1" />
-                    <div className="w-px h-5 bg-slate-700/60 mx-1" />
+        <PageShell
+            title="Dashboard"
+            subtitle={`${trackedSymbols.join(" · ")} | Geopolitical sentiment → trade signal`}
+            actions={
+                <>
+                    <span className="hidden sm:flex items-center gap-1.5 text-xs text-slate-500">
+                        <Clock size={11} />
+                        {config.auto_run_enabled ? `Auto-run in ${mm}:${ss.toString().padStart(2, "0")}` : "Auto-run disabled"}
+                    </span>
                     <button
                         type="button"
-                        onClick={() => setAdvancedMode((current) => !current)}
-                        className={`rounded-lg py-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider transition-colors ${advancedMode
-                            ? "bg-blue-500/20 text-blue-300 border border-blue-400/30"
-                            : "text-slate-500 hover:text-slate-300 hover:bg-slate-800/60"
-                            }`}
-                        title={advancedMode ? "Advanced mode enabled — Debug tab visible" : "Enable advanced mode to show Debug tab"}
+                        onClick={() => setSettingsOpen(true)}
+                        className="flex items-center gap-1.5 text-xs text-slate-300 hover:text-white border border-slate-700/60 rounded-lg px-3 py-2"
                     >
-                        {advancedMode ? "Adv" : "Std"}
+                        <SlidersHorizontal size={13} /> Run settings
                     </button>
-                </nav>
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-
-                    {/* ── Left Sidebar ── */}
-                    <div className="space-y-4">
-
-                        {/* Engine Config */}
-                        <GlassCard>
-                            <h2 className="text-sm font-semibold text-slate-300 mb-4">Engine Config</h2>
-                            <div className="space-y-2.5 text-sm mb-5">
-                                {(() => {
-                                    const em = config.extraction_model?.trim();
-                                    const rm = config.reasoning_model?.trim();
-                                    const twoStage = !!(em && rm);
-                                    const lightSingle = !!(em && !rm && config.rss_article_detail_mode === "light");
-                                    const modelRows = twoStage
-                                        ? [
-                                            { label: "Stage 1 (extract)", val: em!, cls: "text-blue-300 font-mono text-xs" },
-                                            { label: "Stage 2 (reason)", val: rm!, cls: "text-violet-300 font-mono text-xs" },
-                                        ]
-                                        : [{ label: lightSingle ? "Model (Light)" : "Model", val: em || activeModelLabel, cls: "text-blue-300 font-mono text-xs" }];
-                                    return [
-                                        ...modelRows,
-                                        { label: "Feeds", val: feedCountLabel, cls: "font-mono text-xs" },
-                                        { label: "Symbols", val: trackedSymbols.join(", "), cls: "font-mono text-xs" },
-                                        (() => {
-                                            const profile = config.risk_profile || "standard";
-                                            const leverageMap: Record<string, string> = {
-                                                conservative: "1x+inv",
-                                                standard: "≤2x cond.",
-                                                crazy: "3x always",
-                                                custom: "custom",
-                                            };
-                                            const profileLabel = profile.charAt(0).toUpperCase() + profile.slice(1);
-                                            const leverageLabel = leverageMap[profile] ?? "3x";
-                                            const clsMap: Record<string, string> = {
-                                                conservative: "text-blue-400",
-                                                standard: "text-teal-400",
-                                                crazy: "text-rose-400",
-                                                custom: "text-amber-400",
-                                            };
-                                            return { label: "Risk", val: `${profileLabel} (${leverageLabel})`, cls: `font-mono text-xs font-bold ${clsMap[profile] ?? "text-teal-400"}` };
-                                        })(),
-                                    ].map(({ label, val, cls }) => (
-                                        <div key={label} className="flex justify-between border-b border-slate-700/40 pb-2 last:border-0">
-                                            <span className="text-slate-400">{label}</span>
-                                            <span className={cls}>{val}</span>
-                                        </div>
-                                    ));
-                                })()}
-                            </div>
-                            <div className="mb-4 rounded-xl border border-slate-700/50 bg-slate-900/50 px-3 py-2 text-xs">
-                                <p className="text-slate-500 uppercase tracking-wider mb-1">Runtime</p>
-                                {(() => {
-                                    const isCloud = config.inference_backend === "openai";
-                                    const hasLocal = config.local_models && config.local_models.length > 0;
-                                    const hasCloud = config.cloud_models && config.cloud_models.length > 0;
-                                    const localReachable = ollamaStatus?.reachable;
-                                    const cloudReachable = hasCloud;
-                                    const isHybrid = isCloud && hasLocal;
-                                    if (isHybrid) {
-                                        return (
-                                            <>
-                                                <p className="text-emerald-300">☁️ Cloud LLM connected · {hasCloud} models</p>
-                                                <p className={localReachable ? "text-emerald-300" : "text-orange-300"}>
-                                                    {localReachable ? "🤖 Ollama connected" : "⚠️ Ollama unavailable"}
-                                                </p>
-                                                <p className="text-slate-400 mt-1">
-                                                    {config.extraction_model?.trim() && config.reasoning_model?.trim()
-                                                        ? `${config.extraction_model} → ${config.reasoning_model}`
-                                                        : `Pipeline model: ${configuredPipelineModel || "not set"}`}
-                                                </p>
-                                            </>
-                                        );
-                                    }
-                                    if (isCloud) {
-                                        return (
-                                            <>
-                                                <p className={cloudReachable ? "text-emerald-300" : "text-orange-300"}>
-                                                    {cloudReachable ? "☁️ Connected to cloud" : "☁️ Cloud LLM configured — connect in admin"}
-                                                </p>
-                                                <p className="text-slate-400 mt-1">
-                                                    {cloudReachable
-                                                        ? (config.extraction_model?.trim() && config.reasoning_model?.trim()
-                                                            ? `${config.extraction_model} → ${config.reasoning_model}`
-                                                            : `${config.openai_model || "gpt-4o-mini"} (default cloud model)`)
-                                                        : "Save an API key and click ↻ to load available models."}
-                                                </p>
-                                            </>
-                                        );
-                                    }
-                                    // Ollama-only (default)
-                                    return (
-                                        <>
-                                            <p className={localReachable ? "text-emerald-300" : "text-orange-300"}>
-                                                {localReachable ? "🤖 Ollama reachable" : "Waiting for Ollama"}
-                                            </p>
-                                            <p className="text-slate-400 mt-1">
-                                                {localReachable
-                                                    ? (config.extraction_model?.trim() && config.reasoning_model?.trim()
-                                                        ? `${config.extraction_model} → ${config.reasoning_model}`
-                                                        : `Pipeline model: ${configuredPipelineModel || activeModelLabel}`)
-                                                    : "The dashboard will use whichever local model Ollama is currently serving."}
-                                            </p>
-                                        </>
-                                    );
-                                })()}
-                            </div>
-                            <button onClick={handleAnalyze} disabled={isAnalyzing}
-                                className={`w-full py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors ${isAnalyzing ? "bg-slate-700 cursor-not-allowed text-slate-400" : "bg-blue-600 hover:bg-blue-500 text-white"
-                                    }`}>
-                                {isAnalyzing ? <><Activity size={14} className="animate-spin" /> Analyzing…</> :
-                                    result ? <>Run Again <ArrowRight size={14} /></> :
-                                        <>Analyze Market <ArrowRight size={14} /></>}
-                            </button>
-                            <div className="flex items-center justify-center gap-1.5 mt-2 text-xs text-slate-600">
-                                <Clock size={11} />
-                                <span>{config.auto_run_enabled ? `Auto-run in ${mm}:${ss.toString().padStart(2, "0")}` : "Auto-run disabled"}</span>
-                            </div>
-                        </GlassCard>
-
-                        {/* Live Prices */}
-                        <GlassCard>
-                            <h2 className="text-sm font-semibold text-slate-300 mb-3">Market Prices</h2>
-                            {prices ? (
-                                <div>
-                                    {trackedSymbols
-                                        .filter((symbol) => prices[symbol])
-                                        .map((symbol) => (
-                                            <PriceRow key={symbol} symbol={symbol} q={prices[symbol]} />
-                                        ))}
-                                </div>
-                            ) : (
-                                <p className="text-xs text-slate-600 italic">Loading…</p>
-                            )}
-                        </GlassCard>
-
-                        {/* Signal Logic (collapsible) */}
-                        <GlassCard>
-                            <button
-                                type="button"
-                                onClick={() => setSignalLogicExpanded((prev) => !prev)}
-                                className="w-full flex items-center justify-between text-sm font-semibold text-slate-300 mb-0"
-                            >
-                                <span>Signal Logic</span>
-                                <span className="text-slate-500 text-xs">{signalLogicExpanded ? "▲" : "▼"} {signalLogicExpanded ? "Hide" : "Show"}</span>
-                            </button>
-                            {signalLogicExpanded && (
-                                <div className="space-y-3 mt-3">
-                                    {/* Score explanations */}
-                                    <div className="space-y-2 pb-3 border-b border-slate-700/30">
-                                        <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Score Components</p>
-                                        {SIGNAL_METRICS.map(({ key, label, range, desc, color }) => (
-                                            <div key={key} className="bg-slate-800/40 rounded-lg p-2.5">
-                                                <div className="flex items-center justify-between mb-0.5">
-                                                    <p className={`text-xs font-bold ${color}`}>{label}</p>
-                                                    <span className="text-[10px] font-mono text-slate-500">{range}</span>
-                                                </div>
-                                                <p className="text-[11px] text-slate-400 leading-relaxed">{desc}</p>
-                                            </div>
-                                        ))}
-                                    </div>
-                                    {/* Signal rules */}
-                                    <div className="space-y-2">
-                                        <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Signal Triggers</p>
-                                        {SIGNAL_RULES.map(({ border, bg, label, labelColor, desc }) => (
-                                            <div key={label} className={`border-l-4 ${border} ${bg} p-2.5 rounded-r-lg`}>
-                                                <p className={`text-xs font-bold uppercase ${labelColor}`}>{label}</p>
-                                                <p className="text-[11px] font-mono text-slate-400 mt-0.5">{desc}</p>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-                        </GlassCard>
-
-                        {/* Run Stats */}
-                        {result && (
-                            <GlassCard>
-                                <h2 className="text-sm font-semibold text-slate-300 mb-3">Run Stats</h2>
-                                <div className="space-y-1.5 text-sm">
-                                    {[
-                                        { label: "Articles", val: result.posts_scraped },
-                                        { label: "Symbols", val: result.symbols_analyzed?.join(", ") },
-                                        { label: "Duration", val: `${(result.processing_time_ms / 1000).toFixed(1)}s` },
-                                    ].map(({ label, val }) => (
-                                        <div key={label} className="flex justify-between">
-                                            <span className="text-slate-400 text-xs">{label}</span>
-                                            <span className="font-mono text-xs">{val}</span>
-                                        </div>
-                                    ))}
-                                </div>
-                            </GlassCard>
-                        )}
+                    {analyzeButton}
+                </>
+            }
+            toolbar={
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div className="flex items-center gap-1 rounded-xl p-1 w-fit" style={{ background: "rgba(15,23,42,0.8)", border: "1px solid rgba(255,255,255,0.06)" }}>
+                        {tabIds.map((tab) => {
+                            const isActive = activeTab === tab;
+                            const hasDot = tab === "compare" && hasCompareResults;
+                            return (
+                                <button
+                                    key={tab}
+                                    type="button"
+                                    onClick={() => setActiveTab(tab)}
+                                    className={`flex items-center gap-1.5 rounded-lg py-1.5 px-3 text-xs font-semibold transition-colors ${isActive ? "bg-slate-700 text-white shadow-sm" : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"}`}
+                                >
+                                    {tabLabels[tab]}
+                                    {hasDot && <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0" />}
+                                </button>
+                            );
+                        })}
                     </div>
+                    <label className="flex items-center gap-2 text-xs text-slate-500 hover:text-slate-300 cursor-pointer select-none">
+                        <input
+                            type="checkbox"
+                            checked={advancedMode}
+                            onChange={(e) => {
+                                setAdvancedMode(e.target.checked);
+                                if (!e.target.checked && activeTab === "debug") setActiveTab("signal");
+                            }}
+                            className="accent-blue-500"
+                        />
+                        Show debug tab
+                    </label>
+                </div>
+            }
+        >
+            {/* ── Market prices strip ── */}
+            <div className="flex gap-3 overflow-x-auto pb-1">
+                {prices ? (
+                    trackedSymbols.filter((symbol) => prices[symbol]).map((symbol) => {
+                        const q = prices[symbol];
+                        const up = q.change_pct >= 0;
+                        return (
+                            <div key={symbol} className="shrink-0 rounded-xl border border-slate-700/50 bg-slate-800/50 px-3 py-2 min-w-[7.5rem]" title={q.is_stale ? "cached quote" : q.session || ""}>
+                                <div className="flex items-center justify-between gap-3">
+                                    <span className="text-xs font-bold text-slate-200">{symbol}</span>
+                                    <span className={`text-[11px] font-mono ${up ? "text-emerald-400" : "text-red-400"}`}>{up ? "+" : ""}{q.change_pct.toFixed(2)}%</span>
+                                </div>
+                                <div className="text-sm font-bold font-mono">{q.price.toFixed(2)}{q.is_stale && <span className="text-[10px] text-slate-500 ml-1">cached</span>}</div>
+                            </div>
+                        );
+                    })
+                ) : (
+                    <p className="text-xs text-slate-600 italic">Loading prices…</p>
+                )}
+            </div>
 
-                    {/* ── Main Content ── */}
-                    <div className="lg:col-span-2 space-y-5">
+            {result && (
+                <p className="text-xs text-slate-500 -mt-3">
+                    Last run: {result.posts_scraped} articles · {result.symbols_analyzed?.join(", ")} · {(result.processing_time_ms / 1000).toFixed(1)}s
+                </p>
+            )}
 
+            <div className="space-y-5">
                         {/* Error Banner */}
                         <AnimatePresence>
                             {error && (
@@ -1057,13 +909,165 @@ export default function Home() {
                                 </div>
                             </GlassCard>
                         )}
-                    </div>
-                </div>
-            </main>
+            </div>
 
-            <footer className="mt-16 pb-8 text-center text-slate-700 text-xs">
-                Educational use only · Not financial advice · Trading leveraged ETFs carries significant risk
-            </footer>
+            {/* ── Run settings drawer ── */}
+            {settingsOpen && (
+                <div className="fixed inset-0 z-[60]" role="dialog" aria-label="Run settings">
+                    <div className="absolute inset-0 bg-black/50" onClick={() => setSettingsOpen(false)} />
+                    <aside className="absolute right-0 top-0 h-full w-full max-w-md overflow-y-auto border-l border-slate-700 bg-slate-900 p-4 space-y-4">
+                        <div className="flex items-center justify-between">
+                            <h2 className="text-sm font-semibold text-slate-200">Run settings</h2>
+                            <button type="button" onClick={() => setSettingsOpen(false)} className="p-1 text-slate-400 hover:text-white" aria-label="Close run settings">
+                                <X size={16} />
+                            </button>
+                        </div>
+                        {/* Engine Config */}
+                        <GlassCard>
+                            <h2 className="text-sm font-semibold text-slate-300 mb-4">Engine Config</h2>
+                            <div className="space-y-2.5 text-sm mb-5">
+                                {(() => {
+                                    const em = config.extraction_model?.trim();
+                                    const rm = config.reasoning_model?.trim();
+                                    const twoStage = !!(em && rm);
+                                    const lightSingle = !!(em && !rm && config.rss_article_detail_mode === "light");
+                                    const modelRows = twoStage
+                                        ? [
+                                            { label: "Stage 1 (extract)", val: em!, cls: "text-blue-300 font-mono text-xs" },
+                                            { label: "Stage 2 (reason)", val: rm!, cls: "text-violet-300 font-mono text-xs" },
+                                        ]
+                                        : [{ label: lightSingle ? "Model (Light)" : "Model", val: em || activeModelLabel, cls: "text-blue-300 font-mono text-xs" }];
+                                    return [
+                                        ...modelRows,
+                                        { label: "Feeds", val: feedCountLabel, cls: "font-mono text-xs" },
+                                        { label: "Symbols", val: trackedSymbols.join(", "), cls: "font-mono text-xs" },
+                                        (() => {
+                                            const profile = config.risk_profile || "standard";
+                                            const leverageMap: Record<string, string> = {
+                                                conservative: "1x+inv",
+                                                standard: "≤2x cond.",
+                                                crazy: "3x always",
+                                                custom: "custom",
+                                            };
+                                            const profileLabel = profile.charAt(0).toUpperCase() + profile.slice(1);
+                                            const leverageLabel = leverageMap[profile] ?? "3x";
+                                            const clsMap: Record<string, string> = {
+                                                conservative: "text-blue-400",
+                                                standard: "text-teal-400",
+                                                crazy: "text-rose-400",
+                                                custom: "text-amber-400",
+                                            };
+                                            return { label: "Risk", val: `${profileLabel} (${leverageLabel})`, cls: `font-mono text-xs font-bold ${clsMap[profile] ?? "text-teal-400"}` };
+                                        })(),
+                                    ].map(({ label, val, cls }) => (
+                                        <div key={label} className="flex justify-between border-b border-slate-700/40 pb-2 last:border-0">
+                                            <span className="text-slate-400">{label}</span>
+                                            <span className={cls}>{val}</span>
+                                        </div>
+                                    ));
+                                })()}
+                            </div>
+                            <div className="mb-4 rounded-xl border border-slate-700/50 bg-slate-900/50 px-3 py-2 text-xs">
+                                <p className="text-slate-500 uppercase tracking-wider mb-1">Runtime</p>
+                                {(() => {
+                                    const isCloud = config.inference_backend === "openai";
+                                    const hasLocal = config.local_models && config.local_models.length > 0;
+                                    const hasCloud = config.cloud_models && config.cloud_models.length > 0;
+                                    const localReachable = ollamaStatus?.reachable;
+                                    const cloudReachable = hasCloud;
+                                    const isHybrid = isCloud && hasLocal;
+                                    if (isHybrid) {
+                                        return (
+                                            <>
+                                                <p className="text-emerald-300">☁️ Cloud LLM connected · {hasCloud} models</p>
+                                                <p className={localReachable ? "text-emerald-300" : "text-orange-300"}>
+                                                    {localReachable ? "🤖 Ollama connected" : "⚠️ Ollama unavailable"}
+                                                </p>
+                                                <p className="text-slate-400 mt-1">
+                                                    {config.extraction_model?.trim() && config.reasoning_model?.trim()
+                                                        ? `${config.extraction_model} → ${config.reasoning_model}`
+                                                        : `Pipeline model: ${configuredPipelineModel || "not set"}`}
+                                                </p>
+                                            </>
+                                        );
+                                    }
+                                    if (isCloud) {
+                                        return (
+                                            <>
+                                                <p className={cloudReachable ? "text-emerald-300" : "text-orange-300"}>
+                                                    {cloudReachable ? "☁️ Connected to cloud" : "☁️ Cloud LLM configured — connect in admin"}
+                                                </p>
+                                                <p className="text-slate-400 mt-1">
+                                                    {cloudReachable
+                                                        ? (config.extraction_model?.trim() && config.reasoning_model?.trim()
+                                                            ? `${config.extraction_model} → ${config.reasoning_model}`
+                                                            : `${config.openai_model || "gpt-4o-mini"} (default cloud model)`)
+                                                        : "Save an API key and click ↻ to load available models."}
+                                                </p>
+                                            </>
+                                        );
+                                    }
+                                    // Ollama-only (default)
+                                    return (
+                                        <>
+                                            <p className={localReachable ? "text-emerald-300" : "text-orange-300"}>
+                                                {localReachable ? "🤖 Ollama reachable" : "Waiting for Ollama"}
+                                            </p>
+                                            <p className="text-slate-400 mt-1">
+                                                {localReachable
+                                                    ? (config.extraction_model?.trim() && config.reasoning_model?.trim()
+                                                        ? `${config.extraction_model} → ${config.reasoning_model}`
+                                                        : `Pipeline model: ${configuredPipelineModel || activeModelLabel}`)
+                                                    : "The dashboard will use whichever local model Ollama is currently serving."}
+                                            </p>
+                                        </>
+                                    );
+                                })()}
+                            </div>
+                        </GlassCard>
+
+                        {/* Signal Logic (collapsible) */}
+                        <GlassCard>
+                            <button
+                                type="button"
+                                onClick={() => setSignalLogicExpanded((prev) => !prev)}
+                                className="w-full flex items-center justify-between text-sm font-semibold text-slate-300 mb-0"
+                            >
+                                <span>Signal Logic</span>
+                                <span className="text-slate-500 text-xs">{signalLogicExpanded ? "▲" : "▼"} {signalLogicExpanded ? "Hide" : "Show"}</span>
+                            </button>
+                            {signalLogicExpanded && (
+                                <div className="space-y-3 mt-3">
+                                    {/* Score explanations */}
+                                    <div className="space-y-2 pb-3 border-b border-slate-700/30">
+                                        <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Score Components</p>
+                                        {SIGNAL_METRICS.map(({ key, label, range, desc, color }) => (
+                                            <div key={key} className="bg-slate-800/40 rounded-lg p-2.5">
+                                                <div className="flex items-center justify-between mb-0.5">
+                                                    <p className={`text-xs font-bold ${color}`}>{label}</p>
+                                                    <span className="text-[10px] font-mono text-slate-500">{range}</span>
+                                                </div>
+                                                <p className="text-[11px] text-slate-400 leading-relaxed">{desc}</p>
+                                            </div>
+                                        ))}
+                                    </div>
+                                    {/* Signal rules */}
+                                    <div className="space-y-2">
+                                        <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Signal Triggers</p>
+                                        {SIGNAL_RULES.map(({ border, bg, label, labelColor, desc }) => (
+                                            <div key={label} className={`border-l-4 ${border} ${bg} p-2.5 rounded-r-lg`}>
+                                                <p className={`text-xs font-bold uppercase ${labelColor}`}>{label}</p>
+                                                <p className="text-[11px] font-mono text-slate-400 mt-0.5">{desc}</p>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </GlassCard>
+
+                    </aside>
+                </div>
+            )}
 
             {selectedRecommendation && (
                 <TradeExecutionModal
@@ -1073,6 +1077,6 @@ export default function Home() {
                     onSave={saveTradeExecution}
                 />
             )}
-        </div>
+        </PageShell>
     );
 }

@@ -1,5 +1,13 @@
 # Release Notes
 
+## 🎨 UI/UX overhaul (#63)
+
+- **One page chrome (`PageShell`)** — single header per page (title / subtitle / actions / optional toolbar), pinned directly under the global nav (no more two sticky bars overlapping), standard `max-w-7xl` width and heading style on every page; emoji/gradient titles and the duplicate brand removed. `AppHeader` deleted.
+- **Nav** — status dot now follows real pipeline state (it previously read a non-existent `last_analysis_id` and always showed Idle) including manual Dashboard runs; Discovery added; About moved to a footer link along with the disclaimer; the floating countdown card moved into the nav. Labels collapse to icons on narrower screens.
+- **Dashboard (signal-first)** — signal and results lead the page; prices are a horizontal strip; Engine Config, runtime status and Signal Logic moved into a **Run settings** drawer; Analyze + auto-run countdown live in the header; Run Stats is a one-line summary; the cryptic Std/Adv toggle is a labelled *Show debug tab* checkbox. Manual runs are reported to the shared context so the auto-run timer can't start a second run on top.
+- **Trading sub-tabs** — Overview / Positions / Orders / History inside every track; track selector and tabs share one toolbar. Reset moved into a ⋯ overflow menu and now requires typing `RESET` (replaces the browser confirm).
+- **Admin → LLM Configuration** — new *Current setup* summary states in plain words where the pipeline runs, which stage models are set, and the cloud key/model status (including that cloud models aren't used until selected per stage when running local).
+
 ## 🔧 Fix: cloud model list (OpenRouter etc.) silently never loaded
 
 - **Cloud models now load whenever the selected cloud provider has a saved key**, even if the local inference backend is Ollama/vLLM (hybrid setups). Previously `/config` and `/admin/models` only queried the cloud provider when `inference_backend == "openai"`, so the Admin model dropdown stayed on "Loading cloud models…" while Test Connection (a separate path) passed. (#56)
