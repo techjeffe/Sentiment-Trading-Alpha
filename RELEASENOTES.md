@@ -1,5 +1,8 @@
 # Release Notes
 
+## 🔇 yfinance `Ticker.fast_info` DeprecationWarning removed (#103)
+
+- `get_realtime_quote` no longer uses the deprecated `Ticker.fast_info` (which logged a warning on every quote with yfinance 1.9). Last price, previous close and day range now come from daily history bars (same values: most recent regular session, previous close = the session before). The extended-hours 1-minute path is unchanged. The quote's `source` label is now `yfinance_daily_history` (was `yfinance_fast_info`); nothing in the codebase reads it.
 ## 🏷 OpenRouter now sees which app is using the tokens (#101)
 
 - Requests to `openrouter.ai` (chat completions, model list, status check) now send `X-Title: Sentiment Trading Alpha` and `HTTP-Referer` (the project's GitHub URL), so usage is attributed to the app in your OpenRouter dashboard. Other providers (OpenAI, custom, local) do not receive these headers. No config or migration needed.
