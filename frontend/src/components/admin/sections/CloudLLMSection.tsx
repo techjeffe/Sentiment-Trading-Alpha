@@ -544,7 +544,7 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
         <section id="cloud-llm" className="scroll-mt-24 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-5">
             <div>
                 <h2 className="text-sm font-semibold text-slate-200">LLM Configuration</h2>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-xs text-slate-400 mt-1">
                     Choose between cloud and local inference, then pick your provider.
                     The API URL is auto-populated — you can override it if needed.
                 </p>
@@ -567,12 +567,12 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                             : { dot: "bg-slate-500", text: isLoadingCloudModels ? "Checking models…" : `${provider} key saved` };
                 return (
                     <div className="rounded-xl border border-slate-700/60 bg-slate-950/60 p-4 space-y-2 text-xs">
-                        <p className="text-[10px] uppercase tracking-wider text-slate-500">Current setup</p>
+                        <p className="text-xs uppercase tracking-wider text-slate-400">Current setup</p>
                         <div className="flex items-start gap-2">
                             <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${runsLocal ? "bg-emerald-400" : "bg-blue-400"}`} />
                             <p className="text-slate-300">
                                 <span className="font-medium text-white">Pipeline runs on {runsLocal ? `local ${backend}` : `cloud (${provider})`}</span>
-                                <span className="text-slate-500"> · {stageText}</span>
+                                <span className="text-slate-400"> · {stageText}</span>
                             </p>
                         </div>
                         <div className="flex items-start gap-2">
@@ -580,7 +580,7 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                             <p className="text-slate-400">{cloudState.text}</p>
                         </div>
                         {runsLocal && secrets.configured && (
-                            <p className="text-slate-500 pl-4">
+                            <p className="text-slate-400 pl-4">
                                 Cloud models are available to pick per stage in <strong className="text-slate-300">Model Orchestration</strong>, but nothing uses the cloud until you select one there or switch the backend to cloud.
                             </p>
                         )}
@@ -601,10 +601,10 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                             }`}
                     >
                         <p className="text-sm font-semibold">☁️ Cloud</p>
-                        <p className="mt-0.5 text-[11px] text-slate-400 font-medium">
+                        <p className="mt-0.5 text-xs text-slate-400 font-medium">
                             OpenAI, Anthropic, OpenRouter, Google
                         </p>
-                        <p className="mt-1.5 text-[11px] text-slate-500">
+                        <p className="mt-1.5 text-xs text-slate-400">
                             Remote API endpoints. Requires an API key. HTTPS enforced.
                         </p>
                     </button>
@@ -617,10 +617,10 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                             }`}
                     >
                         <p className="text-sm font-semibold">🖥️ Local</p>
-                        <p className="mt-0.5 text-[11px] text-slate-400 font-medium">
+                        <p className="mt-0.5 text-xs text-slate-400 font-medium">
                             Ollama, vLLM, llama.cpp
                         </p>
-                        <p className="mt-1.5 text-[11px] text-slate-500">
+                        <p className="mt-1.5 text-xs text-slate-400">
                             Self-hosted inference. No API key needed. HTTP allowed.
                         </p>
                     </button>
@@ -652,7 +652,7 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                 {/* ── API URL with smart-fill ───────────────────────── */}
                 <label className="block">
                     <span className="text-xs text-slate-400">API URL</span>
-                    <p className="text-[11px] text-slate-600 mt-0.5">
+                    <p className="text-xs text-slate-500 mt-0.5">
                         Auto-populated from provider selection.
                         Edit manually to use a custom endpoint.
                         {isCloudMode
@@ -671,25 +671,25 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                                 }`}
                         />
                         {config.user_edited_url && (
-                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-amber-500 font-medium">
+                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-amber-500 font-medium">
                                 custom
                             </span>
                         )}
                     </div>
                     {protocolError && (
-                        <p className="mt-1.5 text-[11px] text-red-400 flex items-center gap-1">
+                        <p className="mt-1.5 text-xs text-red-400 flex items-center gap-1">
                             <span>⚠</span>
                             <span>{protocolError}</span>
                         </p>
                     )}
                     {domainMismatch && (
-                        <p className="mt-1.5 text-[11px] text-amber-400 flex items-center gap-1">
+                        <p className="mt-1.5 text-xs text-amber-400 flex items-center gap-1">
                             <span>⚠</span>
                             <span>{domainMismatch}</span>
                         </p>
                     )}
                     {!protocolError && !domainMismatch && config.user_edited_url && (
-                        <p className="mt-1 text-[11px] text-amber-500">
+                        <p className="mt-1 text-xs text-amber-500">
                             Custom URL — provider changes won't overwrite until you select a different provider.
                         </p>
                     )}
@@ -701,7 +701,7 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                         {/* Default model — dropdown when cloud models loaded, text input otherwise */}
                         <label className="block">
                             <span className="text-xs text-slate-400">Default model</span>
-                            <p className="text-[11px] text-slate-600 mt-0.5">
+                            <p className="text-xs text-slate-500 mt-0.5">
                                 Used when no per-stage model is selected. <code className="font-mono">{providerDefaultModel}</code> is{' '}
                                 the default{currentProvider !== "custom" ? ` for ${currentProvider}` : ''}.
                             </p>
@@ -722,10 +722,10 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                                             ))}
                                         </select>
                                         {isLoadingCloudModels && (
-                                            <p className="text-[11px] text-slate-500 mt-1">Loading cloud models…</p>
+                                            <p className="text-xs text-slate-400 mt-1">Loading cloud models…</p>
                                         )}
                                         {cloudModelsError && cloudModels.length === 0 && (
-                                            <p className="text-[11px] text-amber-400 mt-1">{cloudModelsError}</p>
+                                            <p className="text-xs text-amber-400 mt-1">{cloudModelsError}</p>
                                         )}
                                     </div>
                                     <button
@@ -758,7 +758,7 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                             )}
 
                             {cloudModels.length > 0 && (
-                                <p className="text-[11px] text-slate-500 mt-2">
+                                <p className="text-xs text-slate-400 mt-2">
                                     {cloudModels.length} cloud model{cloudModels.length !== 1 ? "s" : ""} available
                                     {config.local_models.length > 0 && ` + ${config.local_models.length} local`}
                                 </p>
@@ -850,7 +850,7 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                                 {isTesting ? "Testing…" : "🔌 Test Connection"}
                             </button>
                             {testResult && (
-                                <p className={`mt-2 text-[11px] ${testResult.ok ? "text-emerald-400" : "text-red-400"}`}>
+                                <p className={`mt-2 text-xs ${testResult.ok ? "text-emerald-400" : "text-red-400"}`}>
                                     {testResult.message}
                                 </p>
                             )}
@@ -859,7 +859,7 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                 ) : (
                     <>
                         {/* ── Local-specific: per-provider docs ──────── */}
-                        <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 px-4 py-3 text-[11px] text-slate-500 leading-relaxed">
+                        <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 px-4 py-3 text-xs text-slate-400 leading-relaxed">
                             <p className="font-medium text-slate-400 mb-1">
                                 {currentProvider === "ollama"
                                     ? "Ollama"
@@ -897,7 +897,7 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                         </div>
 
                         {/* Per-stage model overrides note (same for both modes) */}
-                        <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 px-4 py-3 text-[11px] text-slate-500 leading-relaxed">
+                        <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 px-4 py-3 text-xs text-slate-400 leading-relaxed">
                             <p className="font-medium text-slate-400 mb-1">Per-stage model overrides</p>
                             <p>
                                 Use the <strong className="text-slate-300">Model Orchestration</strong> section to set separate models for Stage 1 (extraction) and Stage 2 (reasoning).
@@ -947,7 +947,7 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                             {isTesting ? "Testing…" : "🔌 Test Connection"}
                         </button>
                         {testResult && (
-                            <p className={`mt-2 text-[11px] ${testResult.ok ? "text-emerald-400" : "text-red-400"}`}>
+                            <p className={`mt-2 text-xs ${testResult.ok ? "text-emerald-400" : "text-red-400"}`}>
                                 {testResult.message}
                             </p>
                         )}
@@ -956,7 +956,7 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
 
                 {/* ── Advanced: env var fallback note ────────────────── */}
                 {isAdvancedMode && isCloudMode && (
-                    <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 px-4 py-3 text-[11px] text-slate-500 leading-relaxed">
+                    <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 px-4 py-3 text-xs text-slate-400 leading-relaxed">
                         <p className="font-medium text-slate-400 mb-1">Environment variable fallback</p>
                         <p>
                             The API key is looked up from the OS keychain first, then falls back to
@@ -968,7 +968,7 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                 )}
 
                 {isAdvancedMode && !isCloudMode && (
-                    <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 px-4 py-3 text-[11px] text-slate-500 leading-relaxed">
+                    <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 px-4 py-3 text-xs text-slate-400 leading-relaxed">
                         <p className="font-medium text-slate-400 mb-1">Environment variable fallback</p>
                         <p>
                             URL can also be set via{' '}

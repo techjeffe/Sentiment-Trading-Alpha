@@ -67,7 +67,7 @@ export function RemoteSnapshotSetupModal({
                         <button
                             type="button"
                             onClick={() => setShowRemoteSnapshotSetupModal(false)}
-                            className="text-slate-500 hover:text-white text-lg"
+                            className="text-slate-400 hover:text-white text-lg"
                         >
                             &times;
                         </button>
@@ -122,7 +122,7 @@ export function RemoteSnapshotSetupModal({
                     </div>
                 )}
 
-                <div className="rounded-xl border border-amber-800/40 bg-amber-950/20 p-4 text-[11px] text-amber-200 space-y-1">
+                <div className="rounded-xl border border-amber-800/40 bg-amber-950/20 p-4 text-xs text-amber-200 space-y-1">
                     <p className="font-semibold uppercase tracking-[0.18em] text-amber-300">Hardened setup</p>
                     <p>Use a 1:1 private chat with the bot only. Group chats and channels are intentionally rejected.</p>
                     <p>For private Telegram bot chats, the private chat ID and authorized user ID are usually the same positive number.</p>
@@ -133,7 +133,7 @@ export function RemoteSnapshotSetupModal({
                         <span className="text-xs text-slate-400 font-medium">Telegram Bot Token</span>
                     </div>
                     {remoteSecrets.has_bot_token && (
-                        <p className="text-[11px] text-slate-500">Saved: <span className="font-mono text-slate-300">{remoteSecrets.bot_token_masked}</span></p>
+                        <p className="text-xs text-slate-400">Saved: <span className="font-mono text-slate-300">{remoteSecrets.bot_token_masked}</span></p>
                     )}
                     <input
                         type="password"
@@ -142,7 +142,7 @@ export function RemoteSnapshotSetupModal({
                         placeholder="Bot token (123:ABC...)"
                         className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm font-mono outline-none focus:border-blue-400"
                     />
-                    <p className="text-[11px] text-slate-600">
+                    <p className="text-xs text-slate-500">
                         Obtain from <span className="font-mono">@BotFather</span> on Telegram
                     </p>
                 </div>
@@ -152,7 +152,7 @@ export function RemoteSnapshotSetupModal({
                         <span className="text-xs text-slate-400 font-medium">Private Chat ID</span>
                     </div>
                     {remoteSecrets.has_chat_id && (
-                        <p className="text-[11px] text-slate-500">Saved: <span className="font-mono text-slate-300">{remoteSecrets.chat_id_masked}</span></p>
+                        <p className="text-xs text-slate-400">Saved: <span className="font-mono text-slate-300">{remoteSecrets.chat_id_masked}</span></p>
                     )}
                     <input
                         type="password"
@@ -161,7 +161,7 @@ export function RemoteSnapshotSetupModal({
                         placeholder="123456789"
                         className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm font-mono outline-none focus:border-blue-400"
                     />
-                    <p className="text-[11px] text-slate-600">
+                    <p className="text-xs text-slate-500">
                         Must be the bot's direct private chat with you. Negative IDs usually indicate a group or channel and will be rejected.
                     </p>
                 </div>
@@ -171,7 +171,7 @@ export function RemoteSnapshotSetupModal({
                         <span className="text-xs text-slate-400 font-medium">Authorized User ID</span>
                     </div>
                     {remoteSecrets.has_authorized_user_id && (
-                        <p className="text-[11px] text-slate-500">Saved: <span className="font-mono text-slate-300">{remoteSecrets.authorized_user_id_masked}</span></p>
+                        <p className="text-xs text-slate-400">Saved: <span className="font-mono text-slate-300">{remoteSecrets.authorized_user_id_masked}</span></p>
                     )}
                     <input
                         type="password"
@@ -180,7 +180,7 @@ export function RemoteSnapshotSetupModal({
                         placeholder="123456789"
                         className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm font-mono outline-none focus:border-blue-400"
                     />
-                    <p className="text-[11px] text-slate-600">
+                    <p className="text-xs text-slate-500">
                         Your personal Telegram user ID. In a private bot chat this usually matches the private chat ID exactly.
                     </p>
                 </div>
@@ -224,7 +224,7 @@ export function RemoteSnapshotSetupModal({
                         Close
                     </button>
                 </div>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-xs text-slate-400">
                     Save requires bot token, private chat ID, and authorized user ID together.
                 </p>
             </div>

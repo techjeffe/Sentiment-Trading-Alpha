@@ -55,7 +55,7 @@ export function SystemSection({ config, setConfig, timeZone, setTimeZone, isAdva
                     onChange={(e) => setConfig((current) => ({ ...current, snapshot_retention_limit: Number(e.target.value) || 12 }))}
                     className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2"
                 />
-                <p className="mt-2 text-xs text-slate-500">
+                <p className="mt-2 text-xs text-slate-400">
                     Keep only the most recent saved frozen analysis snapshots for Advanced Mode replay.
                 </p>
             </label>
@@ -75,18 +75,18 @@ export function SystemSection({ config, setConfig, timeZone, setTimeZone, isAdva
                         <option key={tz.value} value={tz.value}>{tz.label}</option>
                     ))}
                 </select>
-                <p className="mt-1.5 text-xs text-slate-500">
+                <p className="mt-1.5 text-xs text-slate-400">
                     Controls how timestamps appear across the app and is saved with the rest of the runtime config.
                 </p>
             </label>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
                 <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-                    <p className="text-xs text-slate-500 uppercase tracking-[0.2em]">Last Started</p>
+                    <p className="text-xs text-slate-400 uppercase tracking-[0.2em]">Last Started</p>
                     <p className="mt-2">{config.last_analysis_started_at ? formatTs(config.last_analysis_started_at, timeZone) : "Never"}</p>
                 </div>
                 <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-                    <p className="text-xs text-slate-500 uppercase tracking-[0.2em]">Last Completed</p>
+                    <p className="text-xs text-slate-400 uppercase tracking-[0.2em]">Last Completed</p>
                     <p className="mt-2">{config.last_analysis_completed_at ? formatTs(config.last_analysis_completed_at, timeZone) : "Never"}</p>
                 </div>
             </div>

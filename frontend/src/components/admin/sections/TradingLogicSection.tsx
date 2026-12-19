@@ -9,7 +9,7 @@ export function TradingLogicSection({ openCustomRiskModal }: TradingLogicSection
         <section id="trading-logic" className="scroll-mt-24 rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
             <div>
                 <h2 className="text-sm font-semibold text-slate-200">Custom Strategy Controls</h2>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-xs text-slate-400 mt-1">
                     Profile-differentiating controls are managed in the Custom Risk modal to keep default profiles simple.
                 </p>
             </div>

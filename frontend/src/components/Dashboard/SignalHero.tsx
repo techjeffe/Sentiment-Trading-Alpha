@@ -43,7 +43,7 @@ export default function SignalHero({
         <GlassCard>
             {/* Hero Signal */}
             <div className="text-center mb-6">
-                <p className="text-[10px] uppercase tracking-[0.3em] text-slate-500 mb-2">Overall Trading Signal</p>
+                <p className="text-xs uppercase tracking-[0.3em] text-slate-400 mb-2">Overall Trading Signal</p>
                 <div className="flex items-center justify-center gap-3 mb-2">
                     <span className={`text-5xl font-black ${signalColor(displaySignal)}`}>{displayLabel}</span>
                     <span className={`text-sm font-bold px-3 py-1 rounded-lg border ${signalBadge(displaySignal)}`}>
@@ -63,7 +63,7 @@ export default function SignalHero({
             {/* Recommendations Grid */}
             {recommendations.length > 0 && (
                 <div className="mb-6">
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-3">Recommendations</p>
+                    <p className="text-xs uppercase tracking-wider text-slate-400 mb-3">Recommendations</p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {recommendations.map((rec, idx) => {
                             const underlying = rec.underlying_symbol || rec.symbol;
@@ -85,7 +85,7 @@ export default function SignalHero({
                                         <div>
                                             <span className="text-lg font-bold text-white">{executionSymbol}</span>
                                             {isProxy && (
-                                                <p className="text-[11px] text-slate-500">Expresses a {thesisLabel} view on {underlying}</p>
+                                                <p className="text-xs text-slate-400">Expresses a {thesisLabel} view on {underlying}</p>
                                             )}
                                         </div>
                                         <RecommendationBadge action={rec.action} />
@@ -105,15 +105,15 @@ export default function SignalHero({
 
             {/* Sentiment Scores */}
             <div className="mb-6">
-                <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-3">Sentiment Scores</p>
+                <p className="text-xs uppercase tracking-wider text-slate-400 mb-3">Sentiment Scores</p>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     {trackedSymbols.map((symbol) => {
                         const sent = sentimentScores[symbol];
                         if (!sent) {
                             return (
                                 <div key={symbol} className="rounded-lg border border-slate-700/50 bg-slate-800/30 p-3">
-                                    <p className="text-xs font-bold text-slate-500">{symbol}</p>
-                                    <p className="text-[10px] text-slate-600">No data</p>
+                                    <p className="text-xs font-bold text-slate-400">{symbol}</p>
+                                    <p className="text-xs text-slate-500">No data</p>
                                 </div>
                             );
                         }
@@ -123,24 +123,24 @@ export default function SignalHero({
                         return (
                             <div key={symbol} className="rounded-lg border border-slate-700/50 bg-slate-800/30 p-3">
                                 <p className="text-xs font-bold text-slate-300">{symbol}</p>
-                                <p className={`text-[11px] font-semibold ${signalColor(perSymbolSignal)}`}>
+                                <p className={`text-xs font-semibold ${signalColor(perSymbolSignal)}`}>
                                     {perSymbolSignal}
                                 </p>
                                 <div className="mt-1 space-y-1">
-                                    <div className="flex justify-between text-[10px]">
-                                        <span className="text-slate-500">Bluster</span>
+                                    <div className="flex justify-between text-xs">
+                                        <span className="text-slate-400">Bluster</span>
                                         <span className={`font-mono font-bold ${pos ? "text-emerald-400" : "text-red-400"}`}>
                                             {formatSignedScore(sent.market_bluster)}
                                         </span>
                                     </div>
-                                    <div className="flex justify-between text-[10px]">
-                                        <span className="text-slate-500">Policy</span>
+                                    <div className="flex justify-between text-xs">
+                                        <span className="text-slate-400">Policy</span>
                                         <span className={`font-mono font-bold ${sent.policy_change >= 0 ? "text-emerald-400" : "text-red-400"}`}>
                                             {formatSignedScore(sent.policy_change)}
                                         </span>
                                     </div>
-                                    <div className="flex justify-between text-[10px]">
-                                        <span className="text-slate-500">Confidence</span>
+                                    <div className="flex justify-between text-xs">
+                                        <span className="text-slate-400">Confidence</span>
                                         <span className="font-mono font-bold text-blue-400">
                                             {Math.round(sent.confidence * 100)}%
                                         </span>
@@ -171,7 +171,7 @@ export default function SignalHero({
                                 {redTeamReview.portfolio_risks && redTeamReview.portfolio_risks.length > 0 && (
                                     <ul className="space-y-1">
                                         {redTeamReview.portfolio_risks.map((risk, idx) => (
-                                            <li key={idx} className="text-xs text-slate-500">• {risk}</li>
+                                            <li key={idx} className="text-xs text-slate-400">• {risk}</li>
                                         ))}
                                     </ul>
                                 )}
@@ -183,13 +183,13 @@ export default function SignalHero({
                                         <RecommendationBadge action={review.adjusted_signal === "HOLD" ? (review.current_recommendation === "BUY" ? "SELL" : "BUY") : (review.adjusted_signal as "BUY" | "SELL")} />
                                     </div>
                                     <p className="text-xs text-slate-400 mb-2">{review.rationale}</p>
-                                    <div className="grid grid-cols-2 gap-2 text-[10px]">
+                                    <div className="grid grid-cols-2 gap-2 text-xs">
                                         <div>
-                                            <span className="text-slate-500">Stop Loss: </span>
+                                            <span className="text-slate-400">Stop Loss: </span>
                                             <span className="font-mono text-red-400">{review.stop_loss_pct}%</span>
                                         </div>
                                         <div>
-                                            <span className="text-slate-500">Urgency: </span>
+                                            <span className="text-slate-400">Urgency: </span>
                                             <span className={`font-mono font-bold ${review.adjusted_urgency === "HIGH" ? "text-red-400" :
                                                 review.adjusted_urgency === "MEDIUM" ? "text-yellow-400" : "text-slate-400"
                                                 }`}>{review.adjusted_urgency}</span>

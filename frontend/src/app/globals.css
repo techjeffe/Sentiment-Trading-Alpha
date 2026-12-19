@@ -1,3 +1,45 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* ── Design tokens ─────────────────────────────────────────────
+   Base body 14px; 12px (text-xs) is the floor for captions/labels/cells.
+   Muted text = slate-400 (≈7:1 on #0f172a); dim text = slate-500 (≈5:1).
+   Numbers are tabular so prices, P&L, confidence and hashes align. */
+:root {
+  --surface-0: #0b1220; /* page */
+  --surface-1: #0f172a; /* secondary cards */
+  --surface-2: #162036; /* primary cards */
+  --line: rgba(148, 163, 184, 0.14);
+}
+
+html { font-size: 14px; }
+body {
+  font-size: 1rem;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+@layer components {
+  /* Tier 1 – the one thing on the page that matters (key signal / account hero). */
+  .card-primary {
+    @apply rounded-2xl border border-slate-600/60 bg-slate-800/70 shadow-lg shadow-black/30 p-5;
+  }
+  /* Tier 2 – grouped modules. */
+  .card-secondary {
+    @apply rounded-xl border border-slate-700/60 bg-slate-900/60 p-4;
+  }
+  /* Tier 3 – quiet surface: no box, subtle dividers between rows. */
+  .card-flat {
+    @apply bg-transparent;
+  }
+  .card-flat > * + * {
+    @apply border-t border-slate-800/80;
+  }
+  .label-caps {
+    @apply text-xs font-medium uppercase tracking-wide text-slate-400;
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+}

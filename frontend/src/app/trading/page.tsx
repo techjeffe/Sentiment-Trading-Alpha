@@ -229,7 +229,7 @@ function SessionBadge({ session }: { session: string }) {
     };
     const cls = map[session] || map.closed;
     return (
-        <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-medium border ${cls}`}>
+        <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium border ${cls}`}>
             {session}
         </span>
     );
@@ -238,13 +238,13 @@ function SessionBadge({ session }: { session: string }) {
 function DirectionBadge({ signal }: { signal: string }) {
     if (signal === "LONG") {
         return (
-            <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+            <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
                 <TrendingUp size={10} /> LONG
             </span>
         );
     }
     return (
-        <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold bg-red-500/10 text-red-300 border border-red-500/20">
+        <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold bg-red-500/10 text-red-300 border border-red-500/20">
             <TrendingDown size={10} /> SHORT
         </span>
     );
@@ -262,7 +262,7 @@ function ConvictionBadge({ conviction, tradingType }: { conviction: string | nul
     };
     const cls = colors[tradingType ?? ""] ?? "bg-slate-500/10 text-slate-400 border-slate-500/20";
     return (
-        <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold border ${isHigh ? highBg : cls}`}>
+        <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold border ${isHigh ? highBg : cls}`}>
             {isHigh && "⚡ "}
             {label}
         </span>
@@ -270,12 +270,12 @@ function ConvictionBadge({ conviction, tradingType }: { conviction: string | nul
 }
 
 function WindowBadge({ active, remaining }: { active: boolean; remaining: number | null }) {
-    if (!active || remaining == null) return <span className="text-slate-600 text-[10px]">—</span>;
+    if (!active || remaining == null) return <span className="text-slate-500 text-xs">—</span>;
     const hrs = Math.floor(remaining / 60);
     const mins = remaining % 60;
     const label = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
     return (
-        <span className="inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+        <span className="inline-block rounded-full px-2 py-0.5 text-xs font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
             🔒 {label}
         </span>
     );
@@ -319,9 +319,9 @@ function trackLabel(track: TradingTrack) {
 function StatCard({ label, value, sub, color = "" }: { label: string; value: string; sub?: string; color?: string }) {
     return (
         <div className="rounded-xl border border-white/8 p-4" style={{ background: "rgba(30,41,59,0.7)" }}>
-            <p className="text-[10px] uppercase tracking-widest text-slate-500">{label}</p>
+            <p className="text-xs uppercase tracking-widest text-slate-400">{label}</p>
             <p className={`text-2xl font-black mt-1 ${color || "text-white"}`}>{value}</p>
-            {sub && <p className="text-[11px] text-slate-500 mt-0.5">{sub}</p>}
+            {sub && <p className="text-xs text-slate-400 mt-0.5">{sub}</p>}
         </div>
     );
 }
@@ -331,7 +331,7 @@ function StatCard({ label, value, sub, color = "" }: { label: string; value: str
 function EquityCurve({ data }: { data: EquityPoint[] }) {
     if (data.length === 0) {
         return (
-            <div className="flex items-center justify-center h-32 text-slate-500 text-sm">
+            <div className="flex items-center justify-center h-32 text-slate-400 text-sm">
                 No closed trades yet
             </div>
         );
@@ -382,7 +382,7 @@ function EquityCurve({ data }: { data: EquityPoint[] }) {
 function AlpacaEquityCurve({ history }: { history: AlpacaPortfolioHistory }) {
     if (!history.timestamp || history.timestamp.length === 0) {
         return (
-            <div className="flex items-center justify-center h-32 text-slate-500 text-sm">
+            <div className="flex items-center justify-center h-32 text-slate-400 text-sm">
                 No portfolio history available yet
             </div>
         );
@@ -845,7 +845,7 @@ function TradingPageContent() {
                         <span className="text-amber-400 text-lg">⚡</span>
                         <div>
                             <p className="text-sm font-semibold text-amber-300">Circuit Breaker Active</p>
-                            <p className="text-[11px] text-amber-400/80 mt-0.5">
+                            <p className="text-xs text-amber-400/80 mt-0.5">
                                 {circuitBreakerReason
                                     ? <>Trigger: <span className="font-medium text-amber-300">{circuitBreakerReason}</span>. No new live orders until re-enabled.</>
                                     : "Live trading was auto-disabled by a safety limit. No new orders will be placed until re-enabled."
@@ -871,7 +871,7 @@ function TradingPageContent() {
                     {alpacaLiveEnabled && (
                         <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-500/8 border border-rose-500/15">
                             <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse shrink-0" />
-                            <span className="text-[11px] font-medium text-rose-300/90">Live Armed</span>
+                            <span className="text-xs font-medium text-rose-300/90">Live Armed</span>
                         </div>
                     )}
                     {data?.market && <MarketBadge market={data.market} />}
@@ -974,7 +974,7 @@ function TradingPageContent() {
                 )}
 
                 {loading && !data && (
-                    <div className="flex items-center justify-center py-20 text-slate-500 text-sm">
+                    <div className="flex items-center justify-center py-20 text-slate-400 text-sm">
                         <RefreshCw size={16} className="animate-spin mr-2" /> Loading...
                     </div>
                 )}
@@ -1021,13 +1021,13 @@ function TradingPageContent() {
                                     <div className="px-5 py-4 border-b border-white/8 flex items-center gap-2">
                                         <Activity size={14} className="text-rose-400" />
                                         <p className="text-sm font-semibold text-white">Live Open Positions</p>
-                                        <span className="ml-auto text-[10px] text-slate-500">{alpacaLivePositions.length} position{alpacaLivePositions.length !== 1 ? "s" : ""}</span>
+                                        <span className="ml-auto text-xs text-slate-400">{alpacaLivePositions.length} position{alpacaLivePositions.length !== 1 ? "s" : ""}</span>
                                     </div>
                                     {alpacaLivePositions.length > 0 ? (
                                         <div className="overflow-x-auto">
                                             <table className="w-full text-xs">
                                                 <thead>
-                                                    <tr className="border-b border-white/6 text-[10px] uppercase tracking-wider text-slate-500">
+                                                    <tr className="border-b border-white/6 text-xs uppercase tracking-wider text-slate-400">
                                                         <th className="px-4 py-2.5 text-left">Symbol</th>
                                                         <th className="px-4 py-2.5 text-left">Side</th>
                                                         <th className="px-4 py-2.5 text-right">Qty</th>
@@ -1051,7 +1051,7 @@ function TradingPageContent() {
                                                             <tr key={i} className="border-b border-white/4 hover:bg-white/4 transition-colors">
                                                                 <td className="px-4 py-3 font-semibold text-white">{pos.symbol}</td>
                                                                 <td className="px-4 py-3">
-                                                                    <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${sideLower === "long" ? "bg-emerald-500/15 text-emerald-300" : "bg-red-500/15 text-red-300"}`}>{sideLower}</span>
+                                                                    <span className={`rounded px-1.5 py-0.5 text-xs font-semibold uppercase ${sideLower === "long" ? "bg-emerald-500/15 text-emerald-300" : "bg-red-500/15 text-red-300"}`}>{sideLower}</span>
                                                                 </td>
                                                                 <td className="px-4 py-3 text-right font-mono text-slate-300">{qtyNum != null ? qtyNum.toFixed(4) : "—"}</td>
                                                                 <td className="px-4 py-3 text-right font-mono text-slate-300">{entryNum != null ? `$${entryNum.toFixed(2)}` : "—"}</td>
@@ -1062,14 +1062,14 @@ function TradingPageContent() {
                                                                         : "—"}
                                                                 </td>
                                                                 <td className="px-4 py-3 text-right">
-                                                                    <span className={`inline-block rounded px-1.5 py-0.5 border text-[10px] font-semibold ${pnlBg(pnlNum ?? 0)}`}>
+                                                                    <span className={`inline-block rounded px-1.5 py-0.5 border text-xs font-semibold ${pnlBg(pnlNum ?? 0)}`}>
                                                                         {fmtDollar(pnlNum ?? 0)} ({fmt(pnlPct ?? 0)}%)
                                                                     </span>
                                                                 </td>
                                                                 <td className="px-4 py-3 text-right">
                                                                     <button
                                                                         onClick={() => handleCloseAlpacaPosition(pos.symbol)}
-                                                                        className="rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[10px] font-semibold text-rose-400 hover:bg-rose-500/20 transition-colors"
+                                                                        className="rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-xs font-semibold text-rose-400 hover:bg-rose-500/20 transition-colors"
                                                                     >
                                                                         Close
                                                                     </button>
@@ -1081,7 +1081,7 @@ function TradingPageContent() {
                                             </table>
                                         </div>
                                     ) : (
-                                        <div className="px-5 py-6 flex items-center gap-3 text-slate-500 text-sm">
+                                        <div className="px-5 py-6 flex items-center gap-3 text-slate-400 text-sm">
                                             <Minus size={16} /> No open live positions
                                         </div>
                                     )}
@@ -1094,7 +1094,7 @@ function TradingPageContent() {
                                     <div className="px-5 py-4 border-b border-white/8 flex items-center gap-2">
                                         <DollarSign size={14} className="text-slate-400" />
                                         <p className="text-sm font-semibold text-white">Live Closed Trades</p>
-                                        <span className="ml-auto text-[10px] text-slate-500">
+                                        <span className="ml-auto text-xs text-slate-400">
                                             {liveClosedRows.length} trade{liveClosedRows.length !== 1 ? "s" : ""}
                                         </span>
                                     </div>
@@ -1102,7 +1102,7 @@ function TradingPageContent() {
                                         <div className="overflow-x-auto">
                                             <table className="w-full text-xs">
                                                 <thead>
-                                                    <tr className="border-b border-white/6 text-[10px] uppercase tracking-wider text-slate-500">
+                                                    <tr className="border-b border-white/6 text-xs uppercase tracking-wider text-slate-400">
                                                         <th className="px-4 py-2.5 text-left">Symbol</th>
                                                         <th className="px-4 py-2.5 text-right">Buy Price</th>
                                                         <th className="px-4 py-2.5 text-right">Sell Price</th>
@@ -1119,7 +1119,7 @@ function TradingPageContent() {
                                                             <td className="px-4 py-3 text-right font-mono text-slate-300">${row.sellPrice.toFixed(2)}</td>
                                                             <td className="px-4 py-3 text-right font-mono text-slate-300">{row.qty.toFixed(4)}</td>
                                                             <td className="px-4 py-3 text-right">
-                                                                <span className={`inline-block rounded px-1.5 py-0.5 border text-[10px] font-semibold ${pnlBg(row.pnl)}`}>
+                                                                <span className={`inline-block rounded px-1.5 py-0.5 border text-xs font-semibold ${pnlBg(row.pnl)}`}>
                                                                     {fmtDollar(row.pnl)}
                                                                 </span>
                                                             </td>
@@ -1130,7 +1130,7 @@ function TradingPageContent() {
                                             </table>
                                         </div>
                                     ) : (
-                                        <div className="px-5 py-6 flex items-center gap-3 text-slate-500 text-sm">
+                                        <div className="px-5 py-6 flex items-center gap-3 text-slate-400 text-sm">
                                             <Minus size={16} /> No closed live trades yet
                                         </div>
                                     )}
@@ -1204,7 +1204,7 @@ function TradingPageContent() {
                                 <div className="flex items-center gap-2">
                                     <Activity size={14} className="text-slate-400" />
                                     <p className="text-sm font-semibold text-white">Broker Accounts</p>
-                                    <p className="text-[10px] text-slate-500 ml-auto">Tracked separately from the internal strategy paper ledger</p>
+                                    <p className="text-xs text-slate-400 ml-auto">Tracked separately from the internal strategy paper ledger</p>
                                 </div>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     {brokerModes.map((mode) => {
@@ -1218,14 +1218,14 @@ function TradingPageContent() {
                                                 : "border-white/8"
                                                 }`}>
                                                 <div className="flex items-center gap-2">
-                                                    <span className={`rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wider ${modeBadgeClass(mode)}`}>
+                                                    <span className={`rounded-full border px-2 py-0.5 text-xs uppercase tracking-wider ${modeBadgeClass(mode)}`}>
                                                         Alpaca {modeLabel(mode)}
                                                     </span>
                                                     {!configured && (
-                                                        <span className="text-[10px] text-slate-500">Not configured</span>
+                                                        <span className="text-xs text-slate-400">Not configured</span>
                                                     )}
                                                     {mode === "live" && alpacaLiveEnabled && (
-                                                        <span className="text-[10px] text-rose-300 ml-auto">execution enabled</span>
+                                                        <span className="text-xs text-rose-300 ml-auto">execution enabled</span>
                                                     )}
                                                 </div>
                                                 {account ? (
@@ -1236,12 +1236,12 @@ function TradingPageContent() {
                                                         <StatCard label="Last Close" value={fmtMoney(account.last_equity)} />
                                                     </div>
                                                 ) : (
-                                                    <div className="rounded-lg border border-dashed border-white/8 px-4 py-5 text-sm text-slate-500">
+                                                    <div className="rounded-lg border border-dashed border-white/8 px-4 py-5 text-sm text-slate-400">
                                                         {configured ? "Account details unavailable right now" : "No credentials saved for this account"}
                                                     </div>
                                                 )}
                                                 {account?.status && (
-                                                    <p className="text-[11px] text-slate-500">
+                                                    <p className="text-xs text-slate-400">
                                                         Status: <span className="text-slate-300">{String(account.status)}</span>
                                                     </p>
                                                 )}
@@ -1260,8 +1260,8 @@ function TradingPageContent() {
                                         <div className="flex items-center gap-2 mb-4">
                                             <span className="w-2 h-2 rounded-full shrink-0 bg-rose-400" />
                                             <p className="text-sm font-semibold text-white">Alpaca Live Equity</p>
-                                            <span className={`rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wider font-medium ml-1 ${modeBadgeClass("live")}`}>LIVE</span>
-                                            <p className="text-[10px] text-slate-500 ml-auto">30-day broker account equity</p>
+                                            <span className={`rounded-full border px-2 py-0.5 text-xs uppercase tracking-wider font-medium ml-1 ${modeBadgeClass("live")}`}>LIVE</span>
+                                            <p className="text-xs text-slate-400 ml-auto">30-day broker account equity</p>
                                         </div>
                                         <AlpacaEquityCurve history={alpacaHistories.live} />
                                     </div>
@@ -1275,7 +1275,7 @@ function TradingPageContent() {
                                     <div className="flex items-center gap-2 mb-4">
                                         <BarChart2 size={14} className="text-slate-400" />
                                         <p className="text-sm font-semibold text-white">Strategy Paper Equity</p>
-                                        <p className="text-[10px] text-slate-500 ml-auto">Cumulative realized P&L over closed trades</p>
+                                        <p className="text-xs text-slate-400 ml-auto">Cumulative realized P&L over closed trades</p>
                                     </div>
                                     <EquityCurve data={data.equity_curve} />
                                 </div>
@@ -1290,10 +1290,10 @@ function TradingPageContent() {
                                             <div className="flex items-center gap-2 mb-4">
                                                 <span className={`w-2 h-2 rounded-full shrink-0 ${mode === "live" ? "bg-rose-400" : "bg-sky-400"}`} />
                                                 <p className="text-sm font-semibold text-white">Alpaca {modeLabel(mode)} Equity</p>
-                                                <span className={`rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wider font-medium ml-1 ${modeBadgeClass(mode)}`}>
+                                                <span className={`rounded-full border px-2 py-0.5 text-xs uppercase tracking-wider font-medium ml-1 ${modeBadgeClass(mode)}`}>
                                                     {mode.toUpperCase()}
                                                 </span>
-                                                <p className="text-[10px] text-slate-500 ml-auto">30-day broker account equity</p>
+                                                <p className="text-xs text-slate-400 ml-auto">30-day broker account equity</p>
                                             </div>
                                             <AlpacaEquityCurve history={alpacaHistories[mode]!} />
                                         </div>
@@ -1311,11 +1311,11 @@ function TradingPageContent() {
                                     className="w-full px-5 py-4 flex items-center justify-between hover:bg-white/4 transition-colors"
                                 >
                                     <div className="flex items-center gap-2">
-                                        <BarChart2 size={14} className="text-slate-500" />
+                                        <BarChart2 size={14} className="text-slate-400" />
                                         <span className="text-sm font-medium text-slate-400">Paper Trading</span>
-                                        <span className="text-[10px] text-slate-600 ml-1">strategy simulation</span>
+                                        <span className="text-xs text-slate-500 ml-1">strategy simulation</span>
                                     </div>
-                                    <ChevronDown size={14} className={`text-slate-500 transition-transform duration-200 ${paperExpanded ? "rotate-180" : ""}`} />
+                                    <ChevronDown size={14} className={`text-slate-400 transition-transform duration-200 ${paperExpanded ? "rotate-180" : ""}`} />
                                 </button>
                                 {paperExpanded && (
                                     <div className="border-t border-slate-700/40 px-4 pb-4 pt-4 space-y-4">
@@ -1331,7 +1331,7 @@ function TradingPageContent() {
                                             <div className="flex items-center gap-2 mb-4">
                                                 <BarChart2 size={14} className="text-slate-400" />
                                                 <p className="text-sm font-semibold text-white">Strategy Paper Equity</p>
-                                                <p className="text-[10px] text-slate-500 ml-auto">Cumulative realized P&L</p>
+                                                <p className="text-xs text-slate-400 ml-auto">Cumulative realized P&L</p>
                                             </div>
                                             <EquityCurve data={data.equity_curve} />
                                         </div>
@@ -1340,8 +1340,8 @@ function TradingPageContent() {
                                                 <div className="flex items-center gap-2 mb-4">
                                                     <span className="w-2 h-2 rounded-full shrink-0 bg-sky-400" />
                                                     <p className="text-sm font-semibold text-white">Alpaca Paper Equity</p>
-                                                    <span className={`rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wider font-medium ml-1 ${modeBadgeClass("paper")}`}>PAPER</span>
-                                                    <p className="text-[10px] text-slate-500 ml-auto">30-day broker account equity</p>
+                                                    <span className={`rounded-full border px-2 py-0.5 text-xs uppercase tracking-wider font-medium ml-1 ${modeBadgeClass("paper")}`}>PAPER</span>
+                                                    <p className="text-xs text-slate-400 ml-auto">30-day broker account equity</p>
                                                 </div>
                                                 <AlpacaEquityCurve history={alpacaHistories.paper} />
                                             </div>
@@ -1352,12 +1352,12 @@ function TradingPageContent() {
                                                 <div className="px-5 py-4 border-b border-white/8 flex items-center gap-2">
                                                     <Activity size={14} className="text-emerald-400" />
                                                     <p className="text-sm font-semibold text-white">Strategy Paper Open Positions</p>
-                                                    <span className="ml-auto text-[10px] text-slate-500">{data.open_positions.length} position{data.open_positions.length !== 1 ? "s" : ""}</span>
+                                                    <span className="ml-auto text-xs text-slate-400">{data.open_positions.length} position{data.open_positions.length !== 1 ? "s" : ""}</span>
                                                 </div>
                                                 <div className="overflow-x-auto">
                                                     <table className="w-full text-xs">
                                                         <thead>
-                                                            <tr className="border-b border-white/6 text-[10px] uppercase tracking-wider text-slate-500">
+                                                            <tr className="border-b border-white/6 text-xs uppercase tracking-wider text-slate-400">
                                                                 <th className="px-4 py-2.5 text-left">Ticker</th>
                                                                 <th className="px-4 py-2.5 text-left">Direction</th>
                                                                 <th className="px-4 py-2.5 text-left">Leverage</th>
@@ -1380,7 +1380,7 @@ function TradingPageContent() {
                                                                     <tr key={pos.id} className="border-b border-white/4 hover:bg-white/4 transition-colors">
                                                                         <td className="px-4 py-3 font-semibold text-white">
                                                                             {pos.execution_ticker}
-                                                                            <span className="text-slate-500 font-normal ml-1 text-[10px]">({pos.underlying})</span>
+                                                                            <span className="text-slate-400 font-normal ml-1 text-xs">({pos.underlying})</span>
                                                                         </td>
                                                                         <td className="px-4 py-3"><DirectionBadge signal={pos.signal_type} /></td>
                                                                         <td className="px-4 py-3 text-slate-300">{pos.leverage}</td>
@@ -1389,7 +1389,7 @@ function TradingPageContent() {
                                                                         <td className="px-4 py-3 text-right font-mono text-slate-300">${pos.entry_price.toFixed(2)}</td>
                                                                         <td className="px-4 py-3 text-right font-mono text-slate-200">${displayPrice.toFixed(2)}</td>
                                                                         <td className="px-4 py-3 text-right">
-                                                                            <span className={`inline-block rounded px-1.5 py-0.5 border text-[10px] font-semibold ${pnlBg(pnl)}`}>
+                                                                            <span className={`inline-block rounded px-1.5 py-0.5 border text-xs font-semibold ${pnlBg(pnl)}`}>
                                                                                 {fmtDollar(pnl)} ({fmt(pct)}%)
                                                                             </span>
                                                                         </td>
@@ -1398,7 +1398,7 @@ function TradingPageContent() {
                                                                         <td className="px-4 py-3 text-right">
                                                                             <button
                                                                                 onClick={() => handleClosePosition(pos.id)}
-                                                                                className="rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[10px] font-semibold text-rose-400 hover:bg-rose-500/20 transition-colors"
+                                                                                className="rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-xs font-semibold text-rose-400 hover:bg-rose-500/20 transition-colors"
                                                                             >
                                                                                 Close
                                                                             </button>
@@ -1411,7 +1411,7 @@ function TradingPageContent() {
                                                 </div>
                                             </div>
                                         ) : (
-                                            <div className="rounded-xl border border-white/8 px-5 py-6 flex items-center gap-3 text-slate-500 text-sm" style={{ background: "rgba(30,41,59,0.7)" }}>
+                                            <div className="rounded-xl border border-white/8 px-5 py-6 flex items-center gap-3 text-slate-400 text-sm" style={{ background: "rgba(30,41,59,0.7)" }}>
                                                 <Minus size={16} /> No open positions
                                             </div>
                                         )}
@@ -1421,7 +1421,7 @@ function TradingPageContent() {
                                                 <div className="px-5 py-4 border-b border-white/8 flex items-center gap-2">
                                                     <DollarSign size={14} className="text-slate-400" />
                                                     <p className="text-sm font-semibold text-white">Strategy Paper Closed Trades</p>
-                                                    <span className="ml-auto text-[10px] text-slate-500">
+                                                    <span className="ml-auto text-xs text-slate-400">
                                                         {data.closed_trades.length + olderTrades.length} trades
                                                         {totalOlderAvailable != null && (
                                                             <span className="ml-1">({totalOlderAvailable} older available)</span>
@@ -1431,7 +1431,7 @@ function TradingPageContent() {
                                                 <div className="overflow-x-auto">
                                                     <table className="w-full text-xs">
                                                         <thead>
-                                                            <tr className="border-b border-white/6 text-[10px] uppercase tracking-wider text-slate-500">
+                                                            <tr className="border-b border-white/6 text-xs uppercase tracking-wider text-slate-400">
                                                                 <th className="px-4 py-2.5 text-left">Ticker</th>
                                                                 <th className="px-4 py-2.5 text-left">Direction</th>
                                                                 <th className="px-4 py-2.5 text-left">Leverage</th>
@@ -1447,14 +1447,14 @@ function TradingPageContent() {
                                                                 <tr key={trade.id} className="border-b border-white/4 hover:bg-white/4 transition-colors">
                                                                     <td className="px-4 py-3 font-semibold text-white">
                                                                         {trade.execution_ticker}
-                                                                        <span className="text-slate-500 font-normal ml-1 text-[10px]">({trade.underlying})</span>
+                                                                        <span className="text-slate-400 font-normal ml-1 text-xs">({trade.underlying})</span>
                                                                     </td>
                                                                     <td className="px-4 py-3"><DirectionBadge signal={trade.signal_type} /></td>
                                                                     <td className="px-4 py-3 text-slate-300">{trade.leverage}</td>
                                                                     <td className="px-4 py-3 text-right font-mono text-slate-300">${trade.entry_price.toFixed(2)}</td>
                                                                     <td className="px-4 py-3 text-right font-mono text-slate-300">${trade.exit_price.toFixed(2)}</td>
                                                                     <td className="px-4 py-3 text-right">
-                                                                        <span className={`inline-block rounded px-1.5 py-0.5 border text-[10px] font-semibold ${pnlBg(trade.realized_pnl)}`}>
+                                                                        <span className={`inline-block rounded px-1.5 py-0.5 border text-xs font-semibold ${pnlBg(trade.realized_pnl)}`}>
                                                                             {fmtDollar(trade.realized_pnl)} ({fmt(trade.realized_pnl_pct)}%)
                                                                         </span>
                                                                     </td>
@@ -1479,7 +1479,7 @@ function TradingPageContent() {
                                                 )}
                                             </div>
                                         ) : (
-                                            <div className="rounded-xl border border-white/8 px-5 py-6 flex items-center gap-3 text-slate-500 text-sm" style={{ background: "rgba(30,41,59,0.7)" }}>
+                                            <div className="rounded-xl border border-white/8 px-5 py-6 flex items-center gap-3 text-slate-400 text-sm" style={{ background: "rgba(30,41,59,0.7)" }}>
                                                 <Minus size={16} /> No closed trades yet &mdash; trades close when the signal changes or flips direction
                                             </div>
                                         )}
@@ -1496,12 +1496,12 @@ function TradingPageContent() {
                                         <div className="px-5 py-4 border-b border-white/8 flex items-center gap-2">
                                             <Activity size={14} className="text-emerald-400" />
                                             <p className="text-sm font-semibold text-white">Strategy Paper Open Positions</p>
-                                            <span className="ml-auto text-[10px] text-slate-500">{data.open_positions.length} position{data.open_positions.length !== 1 ? "s" : ""}</span>
+                                            <span className="ml-auto text-xs text-slate-400">{data.open_positions.length} position{data.open_positions.length !== 1 ? "s" : ""}</span>
                                         </div>
                                         <div className="overflow-x-auto">
                                             <table className="w-full text-xs">
                                                 <thead>
-                                                    <tr className="border-b border-white/6 text-[10px] uppercase tracking-wider text-slate-500">
+                                                    <tr className="border-b border-white/6 text-xs uppercase tracking-wider text-slate-400">
                                                         <th className="px-4 py-2.5 text-left">Ticker</th>
                                                         <th className="px-4 py-2.5 text-left">Direction</th>
                                                         <th className="px-4 py-2.5 text-left">Leverage</th>
@@ -1524,7 +1524,7 @@ function TradingPageContent() {
                                                             <tr key={pos.id} className="border-b border-white/4 hover:bg-white/4 transition-colors">
                                                                 <td className="px-4 py-3 font-semibold text-white">
                                                                     {pos.execution_ticker}
-                                                                    <span className="text-slate-500 font-normal ml-1 text-[10px]">({pos.underlying})</span>
+                                                                    <span className="text-slate-400 font-normal ml-1 text-xs">({pos.underlying})</span>
                                                                 </td>
                                                                 <td className="px-4 py-3"><DirectionBadge signal={pos.signal_type} /></td>
                                                                 <td className="px-4 py-3 text-slate-300">{pos.leverage}</td>
@@ -1533,7 +1533,7 @@ function TradingPageContent() {
                                                                 <td className="px-4 py-3 text-right font-mono text-slate-300">${pos.entry_price.toFixed(2)}</td>
                                                                 <td className="px-4 py-3 text-right font-mono text-slate-200">${displayPrice.toFixed(2)}</td>
                                                                 <td className="px-4 py-3 text-right">
-                                                                    <span className={`inline-block rounded px-1.5 py-0.5 border text-[10px] font-semibold ${pnlBg(pnl)}`}>
+                                                                    <span className={`inline-block rounded px-1.5 py-0.5 border text-xs font-semibold ${pnlBg(pnl)}`}>
                                                                         {fmtDollar(pnl)} ({fmt(pct)}%)
                                                                     </span>
                                                                 </td>
@@ -1542,7 +1542,7 @@ function TradingPageContent() {
                                                                 <td className="px-4 py-3 text-right">
                                                                     <button
                                                                         onClick={() => handleClosePosition(pos.id)}
-                                                                        className="rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[10px] font-semibold text-rose-400 hover:bg-rose-500/20 transition-colors"
+                                                                        className="rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-xs font-semibold text-rose-400 hover:bg-rose-500/20 transition-colors"
                                                                     >
                                                                         Close
                                                                     </button>
@@ -1557,7 +1557,7 @@ function TradingPageContent() {
                                 )}
 
                                 {data.open_positions.length === 0 && (
-                                    <div className="rounded-xl border border-white/8 px-5 py-6 flex items-center gap-3 text-slate-500 text-sm" style={{ background: "rgba(30,41,59,0.7)" }}>
+                                    <div className="rounded-xl border border-white/8 px-5 py-6 flex items-center gap-3 text-slate-400 text-sm" style={{ background: "rgba(30,41,59,0.7)" }}>
                                         <Minus size={16} /> No open positions
                                     </div>
                                 )}
@@ -1570,7 +1570,7 @@ function TradingPageContent() {
                                         <div className="px-5 py-4 border-b border-white/8 flex items-center gap-2">
                                             <DollarSign size={14} className="text-slate-400" />
                                             <p className="text-sm font-semibold text-white">Strategy Paper Closed Trades</p>
-                                            <span className="ml-auto text-[10px] text-slate-500">
+                                            <span className="ml-auto text-xs text-slate-400">
                                                 {data.closed_trades.length + olderTrades.length} trades
                                                 {totalOlderAvailable != null && (
                                                     <span className="ml-1">({totalOlderAvailable} older available)</span>
@@ -1580,7 +1580,7 @@ function TradingPageContent() {
                                         <div className="overflow-x-auto">
                                             <table className="w-full text-xs">
                                                 <thead>
-                                                    <tr className="border-b border-white/6 text-[10px] uppercase tracking-wider text-slate-500">
+                                                    <tr className="border-b border-white/6 text-xs uppercase tracking-wider text-slate-400">
                                                         <th className="px-4 py-2.5 text-left">Ticker</th>
                                                         <th className="px-4 py-2.5 text-left">Direction</th>
                                                         <th className="px-4 py-2.5 text-left">Leverage</th>
@@ -1596,14 +1596,14 @@ function TradingPageContent() {
                                                         <tr key={trade.id} className="border-b border-white/4 hover:bg-white/4 transition-colors">
                                                             <td className="px-4 py-3 font-semibold text-white">
                                                                 {trade.execution_ticker}
-                                                                <span className="text-slate-500 font-normal ml-1 text-[10px]">({trade.underlying})</span>
+                                                                <span className="text-slate-400 font-normal ml-1 text-xs">({trade.underlying})</span>
                                                             </td>
                                                             <td className="px-4 py-3"><DirectionBadge signal={trade.signal_type} /></td>
                                                             <td className="px-4 py-3 text-slate-300">{trade.leverage}</td>
                                                             <td className="px-4 py-3 text-right font-mono text-slate-300">${trade.entry_price.toFixed(2)}</td>
                                                             <td className="px-4 py-3 text-right font-mono text-slate-300">${trade.exit_price.toFixed(2)}</td>
                                                             <td className="px-4 py-3 text-right">
-                                                                <span className={`inline-block rounded px-1.5 py-0.5 border text-[10px] font-semibold ${pnlBg(trade.realized_pnl)}`}>
+                                                                <span className={`inline-block rounded px-1.5 py-0.5 border text-xs font-semibold ${pnlBg(trade.realized_pnl)}`}>
                                                                     {fmtDollar(trade.realized_pnl)} ({fmt(trade.realized_pnl_pct)}%)
                                                                 </span>
                                                             </td>
@@ -1638,7 +1638,7 @@ function TradingPageContent() {
                                 )}
 
                                 {data.closed_trades.length === 0 && olderTrades.length === 0 && (
-                                    <div className="rounded-xl border border-white/8 px-5 py-6 flex items-center gap-3 text-slate-500 text-sm" style={{ background: "rgba(30,41,59,0.7)" }}>
+                                    <div className="rounded-xl border border-white/8 px-5 py-6 flex items-center gap-3 text-slate-400 text-sm" style={{ background: "rgba(30,41,59,0.7)" }}>
                                         <Minus size={16} /> No closed trades yet &mdash; trades close when the signal changes or flips direction
                                     </div>
                                 )}
@@ -1650,7 +1650,7 @@ function TradingPageContent() {
 
                 {/* Alpaca order log */}
                 {subTab === "orders" && alpacaOrders.length === 0 && (
-                    <div className="rounded-xl border border-white/8 px-5 py-6 flex items-center gap-3 text-slate-500 text-sm" style={{ background: "rgba(30,41,59,0.7)" }}>
+                    <div className="rounded-xl border border-white/8 px-5 py-6 flex items-center gap-3 text-slate-400 text-sm" style={{ background: "rgba(30,41,59,0.7)" }}>
                         <Minus size={16} /> No broker orders yet
                     </div>
                 )}
@@ -1660,11 +1660,11 @@ function TradingPageContent() {
                             <span className="w-2 h-2 rounded-full shrink-0 bg-slate-400" />
                             <p className="text-sm font-semibold text-white">Alpaca Order Log</p>
                             {brokerModes.map((mode) => (
-                                <span key={mode} className={`ml-1 rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wider font-medium ${modeBadgeClass(mode)}`}>
+                                <span key={mode} className={`ml-1 rounded-full border px-2 py-0.5 text-xs uppercase tracking-wider font-medium ${modeBadgeClass(mode)}`}>
                                     {mode.toUpperCase()} {brokerOrderCounts[mode] ?? 0}
                                 </span>
                             ))}
-                            <span className="ml-auto text-[10px] text-slate-500">{alpacaOrders.length} orders</span>
+                            <span className="ml-auto text-xs text-slate-400">{alpacaOrders.length} orders</span>
                         </div>
                         {latestLiveOrderError && (
                             <div className="mx-5 mt-4 rounded-lg border border-amber-600/40 bg-amber-900/20 px-4 py-3 text-xs text-amber-200">
@@ -1683,7 +1683,7 @@ function TradingPageContent() {
                         <div className="overflow-x-auto">
                             <table className="w-full text-xs">
                                 <thead>
-                                    <tr className="border-b border-white/6 text-[10px] uppercase tracking-wider text-slate-500">
+                                    <tr className="border-b border-white/6 text-xs uppercase tracking-wider text-slate-400">
                                         <th className="px-4 py-2.5 text-left">Symbol</th>
                                         <th className="px-4 py-2.5 text-left">Side</th>
                                         <th className="px-4 py-2.5 text-right">Notional / Qty</th>
@@ -1711,7 +1711,7 @@ function TradingPageContent() {
                                             <tr key={order.id} className="border-b border-white/4 hover:bg-white/4 transition-colors">
                                                 <td className="px-4 py-3 font-semibold text-white">{order.symbol}</td>
                                                 <td className="px-4 py-3">
-                                                    <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold border ${order.side === "buy"
+                                                    <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold border ${order.side === "buy"
                                                         ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/20"
                                                         : "bg-red-500/10 text-red-300 border-red-500/20"
                                                         }`}>
@@ -1735,15 +1735,15 @@ function TradingPageContent() {
                                                     {order.filled_avg_price != null ? `$${order.filled_avg_price.toFixed(2)}` : "—"}
                                                 </td>
                                                 <td className="px-4 py-3">
-                                                    <span className={`rounded-full px-2 py-0.5 text-[10px] uppercase tracking-wider ${order.trading_mode === "live"
+                                                    <span className={`rounded-full px-2 py-0.5 text-xs uppercase tracking-wider ${order.trading_mode === "live"
                                                         ? "bg-rose-600/20 text-rose-300"
                                                         : "bg-slate-700 text-slate-400"
                                                         }`}>
                                                         {order.trading_mode}
                                                     </span>
                                                 </td>
-                                                <td className="px-4 py-3 text-slate-500">{fmtDate(order.submitted_at)}</td>
-                                                <td className="px-4 py-3 text-slate-500">{order.filled_at ? fmtDate(order.filled_at) : "—"}</td>
+                                                <td className="px-4 py-3 text-slate-400">{fmtDate(order.submitted_at)}</td>
+                                                <td className="px-4 py-3 text-slate-400">{order.filled_at ? fmtDate(order.filled_at) : "—"}</td>
                                             </tr>
                                         );
                                     })}

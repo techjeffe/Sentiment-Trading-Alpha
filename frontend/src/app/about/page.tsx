@@ -20,7 +20,7 @@ export default function AboutPage() {
       narrow
     >
         <GlassCard>
-          <p className="text-[11px] uppercase tracking-[0.22em] text-emerald-300">The Builder</p>
+          <p className="text-xs uppercase tracking-[0.22em] text-emerald-300">The Builder</p>
           <h2 className="text-3xl font-black text-white mt-2">Jeff Eberhard</h2>
           <p className="text-slate-300 mt-4 leading-relaxed max-w-3xl">
             Jeff Eberhard is the founder of TexasPCS LLC, an Austin-based software company building SaaS products.
@@ -49,7 +49,7 @@ export default function AboutPage() {
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <GlassCard>
-            <p className="text-[11px] uppercase tracking-[0.22em] text-blue-300">Why He Built It</p>
+            <p className="text-xs uppercase tracking-[0.22em] text-blue-300">Why He Built It</p>
             <p className="text-slate-300 mt-4 leading-relaxed">
               Sentiment Trading Alpha exists because Jeff got tired of watching the market move on geopolitical news
               before he could react. So he built a local-first sentiment pipeline to close that gap: pull live headlines,
@@ -63,7 +63,7 @@ export default function AboutPage() {
           </GlassCard>
 
           <GlassCard>
-            <p className="text-[11px] uppercase tracking-[0.22em] text-yellow-300">Important Disclaimer</p>
+            <p className="text-xs uppercase tracking-[0.22em] text-yellow-300">Important Disclaimer</p>
             <p className="text-slate-300 mt-4 leading-relaxed">
               This project is open source, educational, and absolutely not financial advice. It is a side project built
               for learning, experimentation, and faster interpretation of news-driven market moves.
@@ -76,7 +76,7 @@ export default function AboutPage() {
         </div>
 
         <GlassCard>
-          <p className="text-[11px] uppercase tracking-[0.22em] text-slate-400">What This App Tries To Do</p>
+          <p className="text-xs uppercase tracking-[0.22em] text-slate-400">What This App Tries To Do</p>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-5">
             <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-4">
               <p className="text-sm font-semibold text-white">Pull fast</p>

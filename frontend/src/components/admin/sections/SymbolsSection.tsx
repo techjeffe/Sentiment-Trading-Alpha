@@ -50,7 +50,7 @@ export function SymbolsSection({
                         </label>
                     ))}
                 </div>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-400">
                     Unchecked symbols stay available here, but the model will skip them on future runs.
                 </p>
             </div>
@@ -95,7 +95,7 @@ export function SymbolsSection({
                         </div>
                     ))}
                 </div>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-400">
                     Entering a custom symbol adds it to the evaluation list automatically. Uncheck it if you want to keep it saved but inactive. The alias helps web research find fresher company-specific coverage.
                 </p>
             </div>

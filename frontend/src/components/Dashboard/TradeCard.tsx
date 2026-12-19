@@ -56,22 +56,22 @@ export default function TradeCard({ trade, prices, onCloseTrade }: TradeCardProp
                         {trade.action}
                     </span>
                     <span className="text-sm font-bold text-white">{underlying}</span>
-                    <span className="text-xs text-slate-500 font-mono">#{trade.id}</span>
+                    <span className="text-xs text-slate-400 font-mono">#{trade.id}</span>
                 </div>
                 {snapshotEntry?.latest_horizon && (
-                    <span className="text-[10px] text-slate-500 font-mono">{snapshotEntry.latest_horizon}</span>
+                    <span className="text-xs text-slate-400 font-mono">{snapshotEntry.latest_horizon}</span>
                 )}
             </div>
 
             {/* Prices */}
             <div className="grid grid-cols-2 gap-3 mb-3 text-xs">
                 <div>
-                    <span className="text-slate-500">Entry: </span>
+                    <span className="text-slate-400">Entry: </span>
                     <span className="font-mono font-bold text-slate-300">${trade.entry_price.toFixed(2)}</span>
                 </div>
                 {currentPrice && (
                     <div>
-                        <span className="text-slate-500">Current: </span>
+                        <span className="text-slate-400">Current: </span>
                         <span className="font-mono font-bold text-slate-300">${currentPrice.toFixed(2)}</span>
                     </div>
                 )}
@@ -80,25 +80,25 @@ export default function TradeCard({ trade, prices, onCloseTrade }: TradeCardProp
             {/* Trade metrics */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3">
                 <div>
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Leverage</p>
+                    <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Leverage</p>
                     <p className="text-sm font-bold font-mono text-slate-300">{trade.leverage}</p>
                 </div>
                 <div>
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Paper Shares</p>
+                    <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Paper Shares</p>
                     <p className="text-sm font-bold font-mono text-slate-300">
                         {trade.paper_shares ?? "—"}
                     </p>
                 </div>
                 {trade.paper_notional_usd && (
                     <div>
-                        <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Notional</p>
+                        <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Notional</p>
                         <p className="text-sm font-bold font-mono text-blue-400">
                             {formatSignedUsd(trade.paper_notional_usd)}
                         </p>
                     </div>
                 )}
                 <div>
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Rec. Return</p>
+                    <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Rec. Return</p>
                     {snapshotEntry?.recommended_return_pct !== undefined ? (
                         <p className={`text-sm font-bold font-mono ${
                             snapshotEntry.recommended_return_pct >= 0 ? "text-emerald-400" : "text-red-400"
@@ -106,7 +106,7 @@ export default function TradeCard({ trade, prices, onCloseTrade }: TradeCardProp
                             {formatSignedScore(snapshotEntry.recommended_return_pct)}
                         </p>
                     ) : (
-                        <p className="text-sm font-bold font-mono text-slate-600">—</p>
+                        <p className="text-sm font-bold font-mono text-slate-500">—</p>
                     )}
                 </div>
             </div>
@@ -114,16 +114,16 @@ export default function TradeCard({ trade, prices, onCloseTrade }: TradeCardProp
             {/* Actual execution data */}
             {trade.actual_execution && (
                 <div className="rounded-lg border border-blue-500/20 bg-blue-500/5 px-3 py-2.5 mb-3">
-                    <p className="text-[10px] uppercase tracking-wider text-blue-300 mb-1">Actual Execution</p>
+                    <p className="text-xs uppercase tracking-wider text-blue-300 mb-1">Actual Execution</p>
                     <div className="grid grid-cols-2 gap-2 text-xs">
                         <div>
-                            <span className="text-slate-500">Price: </span>
+                            <span className="text-slate-400">Price: </span>
                             <span className="font-mono font-bold text-blue-400">
                                 ${trade.actual_execution.executed_price.toFixed(2)}
                             </span>
                         </div>
                         <div>
-                            <span className="text-slate-500">At: </span>
+                            <span className="text-slate-400">At: </span>
                             <span className="font-mono text-slate-400">{trade.actual_execution.executed_at}</span>
                         </div>
                     </div>
@@ -133,10 +133,10 @@ export default function TradeCard({ trade, prices, onCloseTrade }: TradeCardProp
             {/* Comparison data */}
             {snapshotEntry && (
                 <div className="rounded-lg border border-slate-700/40 bg-slate-800/30 px-3 py-2.5 mb-3">
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Comparison</p>
+                    <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Comparison</p>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                         <div>
-                            <span className="text-slate-500">Rec. PnL: </span>
+                            <span className="text-slate-400">Rec. PnL: </span>
                             {snapshotEntry.recommended_paper_pnl_usd !== undefined ? (
                                 <span className={`font-mono font-bold ${
                                     snapshotEntry.recommended_paper_pnl_usd >= 0 ? "text-emerald-400" : "text-red-400"
@@ -144,11 +144,11 @@ export default function TradeCard({ trade, prices, onCloseTrade }: TradeCardProp
                                     {formatSignedUsd(snapshotEntry.recommended_paper_pnl_usd)}
                                 </span>
                             ) : (
-                                <span className="font-mono text-slate-600">—</span>
+                                <span className="font-mono text-slate-500">—</span>
                             )}
                         </div>
                         <div>
-                            <span className="text-slate-500">Actual PnL: </span>
+                            <span className="text-slate-400">Actual PnL: </span>
                             {snapshotEntry.actual_paper_pnl_usd !== undefined ? (
                                 <span className={`font-mono font-bold ${
                                     snapshotEntry.actual_paper_pnl_usd >= 0 ? "text-emerald-400" : "text-red-400"
@@ -156,11 +156,11 @@ export default function TradeCard({ trade, prices, onCloseTrade }: TradeCardProp
                                     {formatSignedUsd(snapshotEntry.actual_paper_pnl_usd)}
                                 </span>
                             ) : (
-                                <span className="font-mono text-slate-600">—</span>
+                                <span className="font-mono text-slate-500">—</span>
                             )}
                         </div>
                         <div>
-                            <span className="text-slate-500">Follow (Pct): </span>
+                            <span className="text-slate-400">Follow (Pct): </span>
                             {snapshotEntry.following_was_better_pct !== undefined ? (
                                 <span className={`font-mono font-bold ${
                                     snapshotEntry.following_was_better_pct >= 0 ? "text-emerald-400" : "text-red-400"
@@ -168,11 +168,11 @@ export default function TradeCard({ trade, prices, onCloseTrade }: TradeCardProp
                                     {formatSignedScore(snapshotEntry.following_was_better_pct)}
                                 </span>
                             ) : (
-                                <span className="font-mono text-slate-600">—</span>
+                                <span className="font-mono text-slate-500">—</span>
                             )}
                         </div>
                         <div>
-                            <span className="text-slate-500">Follow (USD): </span>
+                            <span className="text-slate-400">Follow (USD): </span>
                             {snapshotEntry.following_was_better_usd !== undefined ? (
                                 <span className={`font-mono font-bold ${
                                     snapshotEntry.following_was_better_usd >= 0 ? "text-emerald-400" : "text-red-400"
@@ -180,7 +180,7 @@ export default function TradeCard({ trade, prices, onCloseTrade }: TradeCardProp
                                     {formatSignedUsd(snapshotEntry.following_was_better_usd)}
                                 </span>
                             ) : (
-                                <span className="font-mono text-slate-600">—</span>
+                                <span className="font-mono text-slate-500">—</span>
                             )}
                         </div>
                     </div>
@@ -190,14 +190,14 @@ export default function TradeCard({ trade, prices, onCloseTrade }: TradeCardProp
             {/* PnL timeline */}
             {trade.snapshots && Object.keys(trade.snapshots).length > 0 && (
                 <div className="rounded-lg border border-slate-700/40 bg-slate-800/30 px-3 py-2.5">
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-2">PnL Timeline</p>
+                    <p className="text-xs uppercase tracking-wider text-slate-400 mb-2">PnL Timeline</p>
                     <div className="space-y-1.5 max-h-32 overflow-y-auto">
                         {Object.entries(trade.snapshots)
                             .sort(([a], [b]) => a.localeCompare(b))
                             .slice(-5)
                             .map(([key, snap]) => (
-                                <div key={key} className="flex items-center justify-between text-[10px]">
-                                    <span className="text-slate-500 font-mono">{snap.observed_at}</span>
+                                <div key={key} className="flex items-center justify-between text-xs">
+                                    <span className="text-slate-400 font-mono">{snap.observed_at}</span>
                                     <div className="flex items-center gap-3">
                                         <span className="text-slate-400">
                                             ${snap.observed_price.toFixed(2)}

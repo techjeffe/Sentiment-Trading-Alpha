@@ -138,7 +138,7 @@ export function SourceDetailModal({ opportunityId, symbol, onClose }: SourceDeta
                     <div className="flex items-center gap-2">
                       <Newspaper size={16} className="text-blue-400" />
                       <span className="font-semibold text-white">{src.label}</span>
-                      <span className="text-xs text-slate-500 font-mono">{src.name}</span>
+                      <span className="text-xs text-slate-400 font-mono">{src.name}</span>
                     </div>
                     <span className="text-xs px-2 py-1 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/40">
                       weight {src.weight}
@@ -148,7 +148,7 @@ export function SourceDetailModal({ opportunityId, symbol, onClose }: SourceDeta
                     <p className="text-sm text-slate-400 mb-2">{src.description}</p>
                     {src.items_found > 0 ? (
                       <div className="space-y-2">
-                        <p className="text-xs text-slate-500 font-medium">
+                        <p className="text-xs text-slate-400 font-medium">
                           {src.items_found} item{src.items_found !== 1 ? "s" : ""} found
                         </p>
                         {src.items.map((item, i) => (
@@ -166,7 +166,7 @@ export function SourceDetailModal({ opportunityId, symbol, onClose }: SourceDeta
                             ) : (
                               <span className="text-slate-300">{item.title}</span>
                             )}
-                            <div className="text-xs text-slate-500 mt-0.5">
+                            <div className="text-xs text-slate-400 mt-0.5">
                               {item.source_label}
                               {item.published_at ? ` · ${new Date(item.published_at).toLocaleDateString()}` : ""}
                             </div>
@@ -177,7 +177,7 @@ export function SourceDetailModal({ opportunityId, symbol, onClose }: SourceDeta
                         ))}
                       </div>
                     ) : (
-                      <p className="text-xs text-slate-500 italic">
+                      <p className="text-xs text-slate-400 italic">
                         No stored items to display for this source. Details are captured at discovery time.
                       </p>
                     )}

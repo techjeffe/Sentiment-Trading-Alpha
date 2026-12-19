@@ -21,10 +21,10 @@ export default function RootLayout({
           <GlobalRemoteControlBanner />
           <GlobalNav />
           {children}
-          <footer className="border-t border-slate-800 bg-slate-900 py-6 text-center text-xs text-slate-600">
+          <footer className="border-t border-slate-800 bg-slate-900 py-6 text-center text-xs text-slate-500">
             Educational use only · Not financial advice · Trading leveraged ETFs carries significant risk
             {" · "}
-            <Link href="/about" className="text-slate-500 hover:text-slate-300 underline-offset-2 hover:underline">About</Link>
+            <Link href="/about" className="text-slate-400 hover:text-slate-300 underline-offset-2 hover:underline">About</Link>
           </footer>
         </AnalysisProvider>
       </body>

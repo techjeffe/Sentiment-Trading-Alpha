@@ -31,14 +31,14 @@ export function RssSection({
         <section id="rss" className="scroll-mt-24 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-5">
             <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-slate-200">RSS Sources</h2>
-                <span className="text-xs text-slate-500 font-mono">
+                <span className="text-xs text-slate-400 font-mono">
                     {config.rss_article_limits[config.rss_article_detail_mode]} articles/feed · {depthOptions.find(o => o.key === config.rss_article_detail_mode)?.label}
                 </span>
             </div>
 
             <div>
                 <p className="text-xs text-slate-400 mb-3">Articles per feed — by depth</p>
-                <p className="text-[11px] text-slate-500 mb-3">
+                <p className="text-xs text-slate-400 mb-3">
                     How many articles to fetch from each feed at each depth level. Total ingested = articles/feed × active feeds.
                     The active depth ({depthOptions.find(o => o.key === config.rss_article_detail_mode)?.label}) is highlighted.
                 </p>
@@ -56,7 +56,7 @@ export function RssSection({
                                 }))}
                                 className="w-full rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm text-white outline-none focus:border-blue-400"
                             />
-                            <span className="block mt-1.5 text-[10px] text-slate-600">per feed, 1–50</span>
+                            <span className="block mt-1.5 text-xs text-slate-500">per feed, 1–50</span>
                         </label>
                     ))}
                 </div>
@@ -69,7 +69,7 @@ export function RssSection({
                         <label key={feed.url} className="flex items-center justify-between gap-4 rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3 text-sm">
                             <div>
                                 <p className="text-slate-100">{feed.label}</p>
-                                <p className="text-xs text-slate-500 break-all">{feed.url}</p>
+                                <p className="text-xs text-slate-400 break-all">{feed.url}</p>
                             </div>
                             <input
                                 type="checkbox"
@@ -121,7 +121,7 @@ export function RssSection({
                         </div>
                     ))}
                 </div>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-400">
                     Add up to {config.max_custom_rss_feeds} extra feeds for targeted sources like tech news, and give them friendly names that appear across the app.
                 </p>
             </div>
@@ -140,7 +140,7 @@ export function RssSection({
                         onChange={(e) => setConfig((current) => ({ ...current, max_posts: Number(e.target.value) || 50 }))}
                         className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2"
                     />
-                    <p className="mt-2 text-xs text-slate-500">
+                    <p className="mt-2 text-xs text-slate-400">
                         Final cap after feed collection. Higher RSS depth can exceed this when needed.
                     </p>
                 </label>

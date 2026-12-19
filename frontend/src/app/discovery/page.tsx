@@ -212,7 +212,7 @@ export default function DiscoveryPage() {
                       <div className="flex flex-col gap-2 min-w-[160px]">
                         <button onClick={() => addToTradeList(opp)} disabled={addingToTradeList === opp.symbol || opp.is_pump_and_dump}
                           className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                            opp.is_pump_and_dump ? "bg-slate-800 text-slate-500 cursor-not-allowed" : "bg-green-600 hover:bg-green-700 text-white"
+                            opp.is_pump_and_dump ? "bg-slate-800 text-slate-400 cursor-not-allowed" : "bg-green-600 hover:bg-green-700 text-white"
                           }`}>
                           {addingToTradeList === opp.symbol ? "Adding..." : opp.is_pump_and_dump ? "⚠️ High Risk" : "📝 Add to Trade List"}
                         </button>
@@ -263,11 +263,11 @@ export default function DiscoveryPage() {
                 <h3 className="text-sm font-semibold text-slate-300 mb-3">Signal Analysis</h3>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="bg-slate-800 rounded-lg p-3">
-                    <p className="text-xs text-slate-500 mb-1">Signal Count</p>
+                    <p className="text-xs text-slate-400 mb-1">Signal Count</p>
                     <p className="text-xl font-bold text-white">{selectedOpportunity.signal_count}</p>
                   </div>
                   <div className="bg-slate-800 rounded-lg p-3">
-                    <p className="text-xs text-slate-500 mb-1">Source Count</p>
+                    <p className="text-xs text-slate-400 mb-1">Source Count</p>
                     <p className="text-xl font-bold text-white">{selectedOpportunity.source_count}</p>
                   </div>
                 </div>
@@ -328,7 +328,7 @@ export default function DiscoveryPage() {
                 <button onClick={() => { addToTradeList(selectedOpportunity); setSelectedOpportunity(null); }}
                   disabled={selectedOpportunity.is_pump_and_dump}
                   className={`flex-1 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                    selectedOpportunity.is_pump_and_dump ? "bg-slate-800 text-slate-500 cursor-not-allowed" : "bg-green-600 hover:bg-green-700 text-white"
+                    selectedOpportunity.is_pump_and_dump ? "bg-slate-800 text-slate-400 cursor-not-allowed" : "bg-green-600 hover:bg-green-700 text-white"
                   }`}>
                   {selectedOpportunity.is_pump_and_dump ? "⚠️ High Risk" : "📝 Add to Trade List"}
                 </button>

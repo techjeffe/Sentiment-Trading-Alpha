@@ -17,9 +17,9 @@ export function TradingBehaviorSection({ config, setConfig }: TradingBehaviorSec
             <div className="flex items-start justify-between gap-3">
                 <div>
                     <h2 className="text-sm font-semibold text-slate-200">Trading Behavior</h2>
-                    <p className="text-xs text-slate-500 mt-1">Session behavior controls that apply across profiles.</p>
+                    <p className="text-xs text-slate-400 mt-1">Session behavior controls that apply across profiles.</p>
                 </div>
-                <button type="button" onClick={() => setShowDefaults(true)} className="rounded-full border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800">?</button>
+                <button type="button" onClick={() => setShowDefaults(true)} className="rounded-full border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800">?</button>
             </div>
 
             <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3">
@@ -53,7 +53,7 @@ export function TradingBehaviorSection({ config, setConfig }: TradingBehaviorSec
             <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3">
                 <div className="space-y-1">
                     <p className="text-sm font-semibold text-slate-200">Churn Protection</p>
-                    <p className="text-xs text-slate-500">Guards against sell-low-buy-high round-trips. Blank = use logic_config.json default.</p>
+                    <p className="text-xs text-slate-400">Guards against sell-low-buy-high round-trips. Blank = use logic_config.json default.</p>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <label className="block">

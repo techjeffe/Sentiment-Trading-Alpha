@@ -64,31 +64,31 @@ export default function ActualTradeComparisonCard({
             {/* Execution Summary */}
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 mb-6">
                 <div>
-                    <p className="text-[11px] uppercase tracking-wider text-slate-500 mb-1">Executed</p>
+                    <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Executed</p>
                     <p className="text-lg font-bold text-blue-400">
                         {pnlSummary.execution_summary.executed_trades}
                     </p>
                 </div>
                 <div>
-                    <p className="text-[11px] uppercase tracking-wider text-slate-500 mb-1">Matched</p>
+                    <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Matched</p>
                     <p className="text-lg font-bold text-emerald-400">
                         {pnlSummary.execution_summary.matched_recommendation}
                     </p>
                 </div>
                 <div>
-                    <p className="text-[11px] uppercase tracking-wider text-slate-500 mb-1">Match Rate</p>
+                    <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Match Rate</p>
                     <p className="text-lg font-bold text-yellow-400">
                         {(pnlSummary.execution_summary.match_rate * 100).toFixed(1)}%
                     </p>
                 </div>
                 <div>
-                    <p className="text-[11px] uppercase tracking-wider text-slate-500 mb-1">Avg Rec. Return</p>
+                    <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Avg Rec. Return</p>
                     <p className={`text-lg font-bold ${pnlSummary.execution_summary.avg_latest_recommended_return_pct >= 0 ? "text-emerald-400" : "text-red-400"}`}>
                         {pnlSummary.execution_summary.avg_latest_recommended_return_pct.toFixed(2)}%
                     </p>
                 </div>
                 <div>
-                    <p className="text-[11px] uppercase tracking-wider text-slate-500 mb-1">Avg Actual Return</p>
+                    <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Avg Actual Return</p>
                     <p className={`text-lg font-bold ${pnlSummary.execution_summary.avg_latest_actual_return_pct >= 0 ? "text-emerald-400" : "text-red-400"}`}>
                         {pnlSummary.execution_summary.avg_latest_actual_return_pct.toFixed(2)}%
                     </p>
@@ -97,12 +97,12 @@ export default function ActualTradeComparisonCard({
 
             {closedTrades.length > 0 && (
                 <div className="mb-6 rounded-xl border border-slate-700/60 bg-slate-950/50 p-4">
-                    <p className="text-[10px] uppercase tracking-[0.22em] text-slate-500 mb-2">All-time realized P&L</p>
+                    <p className="text-xs uppercase tracking-[0.22em] text-slate-400 mb-2">All-time realized P&L</p>
                     <div className="flex items-baseline gap-3">
                         <span className={`text-2xl font-black tabular-nums ${allTimePnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>
                             {allTimePnl >= 0 ? "+" : ""}{allTimePnl.toFixed(2)}%
                         </span>
-                        <span className="text-xs text-slate-500">
+                        <span className="text-xs text-slate-400">
                             {wins}W / {closedTrades.length - wins}L across {closedTrades.length} closed trade{closedTrades.length !== 1 ? "s" : ""}
                         </span>
                     </div>
@@ -138,12 +138,12 @@ export default function ActualTradeComparisonCard({
                                                 {trade.action}
                                             </span>
                                             <span className="text-sm font-bold text-white">{trade.symbol}</span>
-                                            <span className="text-xs text-slate-500 font-mono">#{trade.id}</span>
+                                            <span className="text-xs text-slate-400 font-mono">#{trade.id}</span>
                                         </div>
                                         <div className="flex items-center gap-3">
                                             {snapshotEntry && (
                                                 <div className="text-right">
-                                                    <p className="text-[10px] uppercase tracking-wider text-slate-500">Rec. Return</p>
+                                                    <p className="text-xs uppercase tracking-wider text-slate-400">Rec. Return</p>
                                                     <p className={`text-sm font-bold font-mono ${snapshotEntry.recommended_return_pct >= 0 ? "text-emerald-400" : "text-red-400"}`}>
                                                         {snapshotEntry.recommended_return_pct >= 0 ? "+" : ""}
                                                         {snapshotEntry.recommended_return_pct.toFixed(2)}%
@@ -152,7 +152,7 @@ export default function ActualTradeComparisonCard({
                                             )}
                                             {actualExecution && (
                                                 <div className="text-right">
-                                                    <p className="text-[10px] uppercase tracking-wider text-slate-500">Actual Return</p>
+                                                    <p className="text-xs uppercase tracking-wider text-slate-400">Actual Return</p>
                                                     {liveActualReturn !== null ? (
                                                         <p className={`text-sm font-bold font-mono ${liveActualReturn >= 0 ? "text-emerald-400" : "text-red-400"}`}>
                                                             {liveActualReturn >= 0 ? "+" : ""}{liveActualReturn.toFixed(2)}%
@@ -174,22 +174,22 @@ export default function ActualTradeComparisonCard({
 
                                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                                         <div>
-                                            <p className="text-[10px] uppercase tracking-wider text-slate-500">Entry</p>
+                                            <p className="text-xs uppercase tracking-wider text-slate-400">Entry</p>
                                             <p className="font-mono text-slate-300">{trade.entry_price.toFixed(2)}</p>
                                         </div>
                                         {currentPrice !== null && (
                                             <div>
-                                                <p className="text-[10px] uppercase tracking-wider text-slate-500">Current</p>
+                                                <p className="text-xs uppercase tracking-wider text-slate-400">Current</p>
                                                 <p className="font-mono text-slate-300">{currentPrice.toFixed(2)}</p>
                                             </div>
                                         )}
                                         <div>
-                                            <p className="text-[10px] uppercase tracking-wider text-slate-500">Leverage</p>
+                                            <p className="text-xs uppercase tracking-wider text-slate-400">Leverage</p>
                                             <p className="font-mono text-slate-300">{trade.leverage}</p>
                                         </div>
                                         {trade.paper_notional_usd && (
                                             <div>
-                                                <p className="text-[10px] uppercase tracking-wider text-slate-500">Notional</p>
+                                                <p className="text-xs uppercase tracking-wider text-slate-400">Notional</p>
                                                 <p className="font-mono text-slate-300">{formatSignedUsd(trade.paper_notional_usd)}</p>
                                             </div>
                                         )}
@@ -198,13 +198,13 @@ export default function ActualTradeComparisonCard({
                                     {/* Live PnL snapshots */}
                                     {trade.snapshots && Object.keys(trade.snapshots).length > 0 && (
                                         <div className="mt-3 pt-3 border-t border-slate-700/40">
-                                            <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-2">PnL Timeline</p>
+                                            <p className="text-xs uppercase tracking-wider text-slate-400 mb-2">PnL Timeline</p>
                                             <div className="space-y-2">
                                                 {Object.entries(trade.snapshots)
                                                     .sort(([a], [b]) => a.localeCompare(b))
                                                     .map(([key, snap]) => (
                                                         <div key={key} className="flex items-center justify-between text-xs">
-                                                            <span className="text-slate-500 font-mono">{snap.observed_at}</span>
+                                                            <span className="text-slate-400 font-mono">{snap.observed_at}</span>
                                                             <div className="flex items-center gap-4">
                                                                 <span className="text-slate-400">
                                                                     Price: <span className="font-mono">{snap.observed_price.toFixed(2)}</span>
@@ -253,42 +253,42 @@ export default function ActualTradeComparisonCard({
                                                 {trade.action}
                                             </span>
                                             <span className="text-sm font-bold text-white">{trade.symbol}</span>
-                                            <span className="text-xs text-slate-500 font-mono">#{trade.id}</span>
-                                            <span className="text-[10px] text-slate-500 bg-slate-700/50 px-1.5 py-0.5 rounded">Closed</span>
+                                            <span className="text-xs text-slate-400 font-mono">#{trade.id}</span>
+                                            <span className="text-xs text-slate-400 bg-slate-700/50 px-1.5 py-0.5 rounded">Closed</span>
                                         </div>
                                     </div>
 
                                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
                                         <div>
-                                            <p className="text-[10px] uppercase tracking-wider text-slate-500">Entry</p>
+                                            <p className="text-xs uppercase tracking-wider text-slate-400">Entry</p>
                                             <p className="font-mono text-slate-300">{trade.entry_price.toFixed(2)}</p>
                                         </div>
                                         <div>
-                                            <p className="text-[10px] uppercase tracking-wider text-slate-500">Close</p>
+                                            <p className="text-xs uppercase tracking-wider text-slate-400">Close</p>
                                             <p className="font-mono text-slate-300">{close.closed_price.toFixed(2)}</p>
                                         </div>
                                         <div>
-                                            <p className="text-[10px] uppercase tracking-wider text-slate-500">Return</p>
+                                            <p className="text-xs uppercase tracking-wider text-slate-400">Return</p>
                                             <p className={`font-mono font-bold ${close.closed_return_pct >= 0 ? "text-emerald-400" : "text-red-400"}`}>
                                                 {close.closed_return_pct >= 0 ? "+" : ""}{close.closed_return_pct.toFixed(2)}%
                                             </p>
                                         </div>
                                         {close.paper_pnl_usd !== undefined && (
                                             <div>
-                                                <p className="text-[10px] uppercase tracking-wider text-slate-500">P&L</p>
+                                                <p className="text-xs uppercase tracking-wider text-slate-400">P&L</p>
                                                 <p className={`font-mono font-bold ${close.paper_pnl_usd >= 0 ? "text-emerald-400" : "text-red-400"}`}>
                                                     {formatSignedUsd(close.paper_pnl_usd)}
                                                 </p>
                                             </div>
                                         )}
                                         <div>
-                                            <p className="text-[10px] uppercase tracking-wider text-slate-500">Closed At</p>
+                                            <p className="text-xs uppercase tracking-wider text-slate-400">Closed At</p>
                                             <p className="font-mono text-slate-400">{close.closed_at}</p>
                                         </div>
                                     </div>
 
                                     {close.notes && (
-                                        <p className="text-xs text-slate-500 mt-2 italic">"{close.notes}"</p>
+                                        <p className="text-xs text-slate-400 mt-2 italic">"{close.notes}"</p>
                                     )}
                                 </div>
                             );

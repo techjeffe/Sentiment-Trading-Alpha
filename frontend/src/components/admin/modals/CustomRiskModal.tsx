@@ -40,7 +40,7 @@ export function CustomRiskModal({ show, config, setConfig, onClose }: CustomRisk
                 <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3">
                     <div className="space-y-1 mb-1">
                         <p className="text-sm font-semibold text-slate-200">Strategy Feature Toggles</p>
-                        <p className="text-xs text-slate-500">These apply globally to all risk profiles. Off = use logic_config.json default.</p>
+                        <p className="text-xs text-slate-400">These apply globally to all risk profiles. Off = use logic_config.json default.</p>
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <label className="flex items-center gap-3 p-3 rounded-lg border border-slate-700 bg-slate-800 cursor-pointer hover:bg-slate-750">
