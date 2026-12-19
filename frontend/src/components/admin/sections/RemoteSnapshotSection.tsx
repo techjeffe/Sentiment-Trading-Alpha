@@ -37,7 +37,7 @@ export function RemoteSnapshotSection({
             <div className="flex items-start justify-between gap-4">
                 <div>
                     <h2 className="text-sm font-semibold text-slate-200">Telegram</h2>
-                    <p className="mt-1 text-xs text-slate-500">
+                    <p className="mt-1 text-xs text-slate-400">
                         Telegram credentials are shared, but snapshot delivery and remote trading control are enabled separately.
                     </p>
                 </div>
@@ -46,12 +46,12 @@ export function RemoteSnapshotSection({
             <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3 text-sm">
                 <div>
                     <p className="text-slate-200">Telegram credentials</p>
-                    <p className="mt-1 text-xs text-slate-500">
+                    <p className="mt-1 text-xs text-slate-400">
                         Stored in your OS keychain, not in the repo or frontend bundle. One setup powers both Telegram features below.
                     </p>
                 </div>
                 <div className="flex items-center gap-2">
-                    <span className={`rounded-full px-2.5 py-1 text-[10px] uppercase tracking-[0.18em] ${
+                    <span className={`rounded-full px-2.5 py-1 text-xs uppercase tracking-[0.18em] ${
                         remoteSecrets.configured ? "bg-emerald-500/15 text-emerald-300" : "bg-slate-800 text-slate-400"
                     }`}>
                         {remoteSecrets.configured ? "Configured" : "Not configured"}
@@ -71,7 +71,7 @@ export function RemoteSnapshotSection({
                     <div className="flex items-start justify-between gap-4">
                         <div>
                             <h3 className="text-sm font-semibold text-slate-200">Remote Snapshots</h3>
-                            <p className="mt-1 text-xs text-slate-500">
+                            <p className="mt-1 text-xs text-slate-400">
                                 Generates a PNG summary after qualifying runs and sends it through the configured Telegram delivery path.
                             </p>
                         </div>
@@ -157,7 +157,7 @@ export function RemoteSnapshotSection({
                 <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-4 space-y-4">
                     <div>
                         <h3 className="text-sm font-semibold text-slate-200">Remote Control</h3>
-                        <p className="mt-1 text-xs text-slate-500">
+                        <p className="mt-1 text-xs text-slate-400">
                             Allows Telegram bot commands like <span className="font-mono text-slate-300">/status</span>, <span className="font-mono text-slate-300">/stop</span>, and <span className="font-mono text-slate-300">/start</span> to control trading mode.
                         </p>
                     </div>
@@ -190,11 +190,11 @@ export function RemoteSnapshotSection({
             {isAdvancedMode && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
                 <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-                    <p className="text-xs text-slate-500 uppercase tracking-[0.2em]">Last Snapshot Sent</p>
+                    <p className="text-xs text-slate-400 uppercase tracking-[0.2em]">Last Snapshot Sent</p>
                     <p className="mt-2">{config.last_remote_snapshot_sent_at ? formatTs(config.last_remote_snapshot_sent_at, timeZone) : "Never"}</p>
                 </div>
                 <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-                    <p className="text-xs text-slate-500 uppercase tracking-[0.2em]">Last Snapshot Request</p>
+                    <p className="text-xs text-slate-400 uppercase tracking-[0.2em]">Last Snapshot Request</p>
                     <p className="mt-2 font-mono text-xs text-slate-300">{config.last_remote_snapshot_request_id || "None"}</p>
                 </div>
             </div>

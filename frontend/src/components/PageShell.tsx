@@ -33,7 +33,7 @@ export function PageShell({ title, subtitle, icon, actions, toolbar, narrow, ban
               {icon}
               <span className="truncate">{title}</span>
             </h1>
-            {subtitle && <p className="text-slate-500 text-xs mt-0.5">{subtitle}</p>}
+            {subtitle && <p className="text-slate-400 text-xs mt-0.5">{subtitle}</p>}
           </div>
           {actions && <div className="flex items-center gap-2 flex-wrap shrink-0">{actions}</div>}
         </div>

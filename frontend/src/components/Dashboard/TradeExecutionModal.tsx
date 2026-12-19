@@ -54,7 +54,7 @@ export default function TradeExecutionModal({
                     <button
                         type="button"
                         onClick={onClose}
-                        className="text-slate-500 hover:text-slate-300 transition-colors"
+                        className="text-slate-400 hover:text-slate-300 transition-colors"
                     >
                         <X size={18} />
                     </button>
@@ -64,14 +64,14 @@ export default function TradeExecutionModal({
                 <form id="trade-execution-form" onSubmit={handleSave} className="px-6 py-5 space-y-4">
                     {/* Recommendation details */}
                     <div className="rounded-xl border border-slate-700/40 bg-slate-900/50 p-4">
-                        <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-2">Recommendation</p>
+                        <p className="text-xs uppercase tracking-wider text-slate-400 mb-2">Recommendation</p>
                         <div className="grid grid-cols-2 gap-3 text-sm">
                             <div>
-                                <span className="text-slate-500">Leverage: </span>
+                                <span className="text-slate-400">Leverage: </span>
                                 <span className="font-mono font-bold text-slate-300">{recommendation.leverage}</span>
                             </div>
                             <div>
-                                <span className="text-slate-500">Thesis: </span>
+                                <span className="text-slate-400">Thesis: </span>
                                 <span className={`font-mono font-bold ${
                                     recommendation.thesis === "LONG" ? "text-emerald-400" :
                                     recommendation.thesis === "SHORT" ? "text-red-400" :
@@ -83,7 +83,7 @@ export default function TradeExecutionModal({
 
                     {/* Available execution symbols */}
                     <div>
-                        <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-2">Available Execution Symbols</p>
+                        <p className="text-xs uppercase tracking-wider text-slate-400 mb-2">Available Execution Symbols</p>
                         <div className="flex flex-wrap gap-1.5">
                             {executionSymbols.map((sym) => (
                                 <span
@@ -102,7 +102,7 @@ export default function TradeExecutionModal({
 
                     {/* Price input */}
                     <div>
-                        <label className="text-[10px] uppercase tracking-wider text-slate-500 mb-1.5 block">
+                        <label className="text-xs uppercase tracking-wider text-slate-400 mb-1.5 block">
                             Execution Price (USD)
                         </label>
                         <input
@@ -120,21 +120,21 @@ export default function TradeExecutionModal({
                     {/* Trade details if available */}
                     {trade && (
                         <div className="rounded-xl border border-slate-700/40 bg-slate-900/50 p-4">
-                            <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-2">Trade Details</p>
+                            <p className="text-xs uppercase tracking-wider text-slate-400 mb-2">Trade Details</p>
                             <div className="grid grid-cols-2 gap-3 text-xs">
                                 <div>
-                                    <span className="text-slate-500">Entry Price: </span>
+                                    <span className="text-slate-400">Entry Price: </span>
                                     <span className="font-mono text-slate-300">${trade.entry_price.toFixed(2)}</span>
                                 </div>
                                 <div>
-                                    <span className="text-slate-500">Notional: </span>
+                                    <span className="text-slate-400">Notional: </span>
                                     <span className="font-mono text-slate-300">
                                         {trade.paper_notional_usd ? `$${trade.paper_notional_usd.toFixed(2)}` : "N/A"}
                                     </span>
                                 </div>
                                 {trade.paper_shares && (
                                     <div>
-                                        <span className="text-slate-500">Shares: </span>
+                                        <span className="text-slate-400">Shares: </span>
                                         <span className="font-mono text-slate-300">{trade.paper_shares}</span>
                                     </div>
                                 )}
@@ -145,7 +145,7 @@ export default function TradeExecutionModal({
                     {/* Warning */}
                     <div className="flex items-start gap-2 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2.5">
                         <AlertTriangle size={14} className="text-amber-400 mt-0.5 shrink-0" />
-                        <p className="text-[10px] text-amber-300/80">
+                        <p className="text-xs text-amber-300/80">
                             This will record an actual trade execution. Make sure the price is accurate before saving.
                         </p>
                     </div>

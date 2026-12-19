@@ -28,11 +28,11 @@ export default function ArticleCard({
             <div className="flex items-start justify-between gap-2">
                 <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-[10px] bg-slate-800/60 px-2 py-0.5 rounded-md text-slate-400 font-mono">
+                        <span className="text-xs bg-slate-800/60 px-2 py-0.5 rounded-md text-slate-400 font-mono">
                             {item.source}
                         </span>
                         {assessment && (
-                            <span className="text-[10px] font-bold text-slate-500">
+                            <span className="text-xs font-bold text-slate-400">
                                 {assessment.sourcePrefix}
                             </span>
                         )}
@@ -44,7 +44,7 @@ export default function ArticleCard({
                 <button
                     type="button"
                     onClick={onToggle}
-                    className="shrink-0 text-slate-600 hover:text-slate-400"
+                    className="shrink-0 text-slate-500 hover:text-slate-400"
                 >
                     {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                 </button>
@@ -54,9 +54,9 @@ export default function ArticleCard({
                     <p>{item.description}</p>
                     {item.keywords.length > 0 && (
                         <div className="mt-2 flex items-center gap-1.5 flex-wrap">
-                            <span className="text-[10px] text-slate-600">Keywords:</span>
+                            <span className="text-xs text-slate-500">Keywords:</span>
                             {item.keywords.map((kw) => (
-                                <span key={kw} className="text-[10px] bg-blue-500/10 text-blue-300 px-2 py-0.5 rounded-full border border-blue-500/15">
+                                <span key={kw} className="text-xs bg-blue-500/10 text-blue-300 px-2 py-0.5 rounded-full border border-blue-500/15">
                                     {kw}
                                 </span>
                             ))}

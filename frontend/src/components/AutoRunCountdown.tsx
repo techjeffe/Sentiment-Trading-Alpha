@@ -12,7 +12,7 @@ export default function AutoRunCountdown() {
     const ss = countdown % 60;
 
     return (
-        <div className="flex items-center gap-1.5 text-xs text-slate-500">
+        <div className="flex items-center gap-1.5 text-xs text-slate-400">
             <Clock size={11} />
             <span>
                 {isAnalyzing

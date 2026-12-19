@@ -76,9 +76,9 @@ export function OverviewSection({ config, setConfig, isAdvancedMode, riskOptions
                                     }`}
                             >
                                 <p className="text-sm font-semibold">{option.label}</p>
-                                <p className="mt-0.5 text-[11px] text-slate-400 font-medium">{option.tagline}</p>
-                                <p className="mt-1.5 text-[11px] text-slate-500">{option.description}</p>
-                                <p className="mt-2 text-[10px] font-mono text-slate-600">{option.maxLeverage}</p>
+                                <p className="mt-0.5 text-xs text-slate-400 font-medium">{option.tagline}</p>
+                                <p className="mt-1.5 text-xs text-slate-400">{option.description}</p>
+                                <p className="mt-2 text-xs font-mono text-slate-500">{option.maxLeverage}</p>
                             </button>
                         );
                     })}
@@ -100,8 +100,8 @@ export function OverviewSection({ config, setConfig, isAdvancedMode, riskOptions
                                 }`}
                         >
                             <p className="text-sm font-semibold">{option.label}</p>
-                            <p className="mt-0.5 text-[11px] text-slate-400 font-medium">{option.tagline}</p>
-                            <p className="mt-1.5 text-[11px] text-slate-500">{option.pipeline}</p>
+                            <p className="mt-0.5 text-xs text-slate-400 font-medium">{option.tagline}</p>
+                            <p className="mt-1.5 text-xs text-slate-400">{option.pipeline}</p>
                         </button>
                     ))}
                 </div>
@@ -110,11 +110,11 @@ export function OverviewSection({ config, setConfig, isAdvancedMode, riskOptions
             {/* 3. Model selection */}
             <div>
                 <p className="text-xs text-slate-400 mb-1">Model selection</p>
-                <p className="text-[11px] text-slate-600 mb-3">Follows the depth setting above.</p>
+                <p className="text-xs text-slate-500 mb-3">Follows the depth setting above.</p>
                 {hasModels ? (
                     config.rss_article_detail_mode === "light" ? (
                         <div className="space-y-3">
-                            <p className="text-xs text-slate-500">
+                            <p className="text-xs text-slate-400">
                                 Light mode uses a single model for both entity mapping (Stage 1) and financial reasoning (Stage 2).
                             </p>
                             <label className="block">
@@ -132,14 +132,14 @@ export function OverviewSection({ config, setConfig, isAdvancedMode, riskOptions
                             </label>
                             {config.extraction_model && (
                                 <div className="rounded-xl border border-slate-700/50 bg-slate-950/60 px-4 py-3 text-xs text-slate-400 space-y-0.5">
-                                    <p><span className="text-slate-500">Stage 1 (entity mapping) — </span>{modelLabel(config.extraction_model, modelOptions)}</p>
-                                    <p><span className="text-slate-500">Stage 2 (reasoning) — </span>{modelLabel(config.extraction_model, modelOptions)}</p>
+                                    <p><span className="text-slate-400">Stage 1 (entity mapping) — </span>{modelLabel(config.extraction_model, modelOptions)}</p>
+                                    <p><span className="text-slate-400">Stage 2 (reasoning) — </span>{modelLabel(config.extraction_model, modelOptions)}</p>
                                 </div>
                             )}
                         </div>
                     ) : config.rss_article_detail_mode === "detailed" ? (
                         <div className="space-y-4">
-                            <p className="text-xs text-slate-500">
+                            <p className="text-xs text-slate-400">
                                 Detailed mode always runs the full two-stage pipeline. Both models are required.
                                 Use a fast small model for Stage 1 and your best reasoning model for Stage 2.
                             </p>
@@ -149,7 +149,7 @@ export function OverviewSection({ config, setConfig, isAdvancedMode, riskOptions
                                         Stage 1 — Extraction Model
                                         {!config.extraction_model && <span className="ml-2 text-amber-400">required</span>}
                                     </span>
-                                    <p className="text-[11px] text-slate-600 mt-0.5">Entity mapping & article filtering (e.g. llama3.2:3b)</p>
+                                    <p className="text-xs text-slate-500 mt-0.5">Entity mapping & article filtering (e.g. llama3.2:3b)</p>
                                     <select
                                         value={config.extraction_model}
                                         onChange={(e) => setConfig((c) => ({ ...c, extraction_model: e.target.value }))}
@@ -166,7 +166,7 @@ export function OverviewSection({ config, setConfig, isAdvancedMode, riskOptions
                                         Stage 2 — Reasoning Model
                                         {!config.reasoning_model && <span className="ml-2 text-amber-400">required</span>}
                                     </span>
-                                    <p className="text-[11px] text-slate-600 mt-0.5">Financial signal generation (e.g. qwen3:9b)</p>
+                                    <p className="text-xs text-slate-500 mt-0.5">Financial signal generation (e.g. qwen3:9b)</p>
                                     <select
                                         value={config.reasoning_model}
                                         onChange={(e) => setConfig((c) => ({ ...c, reasoning_model: e.target.value }))}
@@ -182,22 +182,22 @@ export function OverviewSection({ config, setConfig, isAdvancedMode, riskOptions
                             {config.extraction_model && config.reasoning_model && (
                                 <div className="rounded-xl border border-blue-800/40 bg-blue-500/5 px-4 py-3 text-xs text-slate-300 space-y-0.5">
                                     <p className="font-semibold text-blue-300 mb-1">Two-stage pipeline ready</p>
-                                    <p><span className="text-slate-500">Stage 1 — </span>{modelLabel(config.extraction_model, modelOptions)}</p>
-                                    <p><span className="text-slate-500">Stage 2 — </span>{modelLabel(config.reasoning_model, modelOptions)}</p>
+                                    <p><span className="text-slate-400">Stage 1 — </span>{modelLabel(config.extraction_model, modelOptions)}</p>
+                                    <p><span className="text-slate-400">Stage 2 — </span>{modelLabel(config.reasoning_model, modelOptions)}</p>
                                 </div>
                             )}
                         </div>
                     ) : (
                         /* Normal — two models optional */
                         <div className="space-y-4">
-                            <p className="text-xs text-slate-500">
+                            <p className="text-xs text-slate-400">
                                 Normal mode runs two-stage when both models are set, single-stage otherwise.
                                 Leave blank to use whichever Ollama model is currently active.
                             </p>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                                 <label className="block">
-                                    <span className="text-xs text-slate-400">Stage 1 — Extraction Model <span className="text-slate-600">(optional)</span></span>
-                                    <p className="text-[11px] text-slate-600 mt-0.5">Entity mapping & article filtering (e.g. llama3.2:3b)</p>
+                                    <span className="text-xs text-slate-400">Stage 1 — Extraction Model <span className="text-slate-500">(optional)</span></span>
+                                    <p className="text-xs text-slate-500 mt-0.5">Entity mapping & article filtering (e.g. llama3.2:3b)</p>
                                     <select
                                         value={config.extraction_model}
                                         onChange={(e) => setConfig((c) => ({ ...c, extraction_model: e.target.value }))}
@@ -210,8 +210,8 @@ export function OverviewSection({ config, setConfig, isAdvancedMode, riskOptions
                                     </select>
                                 </label>
                                 <label className="block">
-                                    <span className="text-xs text-slate-400">Stage 2 — Reasoning Model <span className="text-slate-600">(optional)</span></span>
-                                    <p className="text-[11px] text-slate-600 mt-0.5">Financial signal generation (e.g. qwen3:9b)</p>
+                                    <span className="text-xs text-slate-400">Stage 2 — Reasoning Model <span className="text-slate-500">(optional)</span></span>
+                                    <p className="text-xs text-slate-500 mt-0.5">Financial signal generation (e.g. qwen3:9b)</p>
                                     <select
                                         value={config.reasoning_model}
                                         onChange={(e) => setConfig((c) => ({ ...c, reasoning_model: e.target.value }))}
@@ -229,8 +229,8 @@ export function OverviewSection({ config, setConfig, isAdvancedMode, riskOptions
                                     {config.extraction_model && config.reasoning_model ? (
                                         <>
                                             <p className="font-semibold text-blue-300 mb-1">Two-stage pipeline active</p>
-                                            <p><span className="text-slate-500">Stage 1 — </span>{modelLabel(config.extraction_model, modelOptions)}</p>
-                                            <p><span className="text-slate-500">Stage 2 — </span>{modelLabel(config.reasoning_model, modelOptions)}</p>
+                                            <p><span className="text-slate-400">Stage 1 — </span>{modelLabel(config.extraction_model, modelOptions)}</p>
+                                            <p><span className="text-slate-400">Stage 2 — </span>{modelLabel(config.reasoning_model, modelOptions)}</p>
                                         </>
                                     ) : (
                                         <p className="text-amber-400">Single-stage mode — set both models to enable two-stage pipeline.</p>
@@ -267,7 +267,7 @@ export function OverviewSection({ config, setConfig, isAdvancedMode, riskOptions
             {isAdvancedMode && (
                 <div>
                     <p className="text-xs text-slate-400 mb-1">Article volume</p>
-                    <p className="text-[11px] text-slate-500 mb-3">
+                    <p className="text-xs text-slate-400 mb-3">
                         Max posts ingested per analysis. Lower = faster Stage 2. Higher = broader signal coverage.
                     </p>
                     <div className="grid grid-cols-4 gap-2">
@@ -305,7 +305,7 @@ export function OverviewSection({ config, setConfig, isAdvancedMode, riskOptions
                             className="mt-3 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white outline-none focus:border-blue-400"
                         />
                         {config.ollama_parallel_slots > 1 && (
-                            <p className="mt-2 text-[11px] text-amber-400 leading-relaxed">
+                            <p className="mt-2 text-xs text-amber-400 leading-relaxed">
                                 ⚠ For local Ollama: requires GPU VRAM headroom AND <code className="font-mono text-amber-300">OLLAMA_NUM_PARALLEL={config.ollama_parallel_slots}</code> set on the Ollama side. For cloud APIs (OpenRouter, OpenAI): safe to increase to 4-8x for faster analysis.
                             </p>
                         )}

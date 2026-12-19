@@ -65,13 +65,13 @@ export function ModelsSection({ config, setConfig, hasAdvancedCustomizations, de
         <section id="models" className="scroll-mt-24 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-5">
             <div>
                 <h2 className="text-sm font-semibold text-slate-200">Model Orchestration</h2>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-xs text-slate-400 mt-1">
                     Model selection follows the depth setting chosen above.
                 </p>
             </div>
 
             {/* Model source indicator */}
-            <div className="flex flex-wrap gap-3 text-[11px]">
+            <div className="flex flex-wrap gap-3 text-xs">
                 {hasLocal && (
                     <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-blue-900/40 text-blue-300 border border-blue-800/50">
                         <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
@@ -112,8 +112,8 @@ export function ModelsSection({ config, setConfig, hasAdvancedCustomizations, de
                         </label>
                         {config.extraction_model && (
                             <div className="rounded-xl border border-slate-700/50 bg-slate-950/60 px-4 py-3 text-xs text-slate-400 space-y-0.5">
-                                <p><span className="text-slate-500">Stage 1 (entity mapping) — </span>{modelLabel(config.extraction_model, modelOptions)}</p>
-                                <p><span className="text-slate-500">Stage 2 (reasoning) — </span>{modelLabel(config.extraction_model, modelOptions)}</p>
+                                <p><span className="text-slate-400">Stage 1 (entity mapping) — </span>{modelLabel(config.extraction_model, modelOptions)}</p>
+                                <p><span className="text-slate-400">Stage 2 (reasoning) — </span>{modelLabel(config.extraction_model, modelOptions)}</p>
                             </div>
                         )}
                     </div>
@@ -130,7 +130,7 @@ export function ModelsSection({ config, setConfig, hasAdvancedCustomizations, de
                                     Stage 1 — Extraction Model
                                     {!config.extraction_model && <span className="ml-2 text-amber-400">required</span>}
                                 </span>
-                                <p className="text-[11px] text-slate-600 mt-0.5">Entity mapping & article filtering (e.g. llama3.2:3b)</p>
+                                <p className="text-xs text-slate-500 mt-0.5">Entity mapping & article filtering (e.g. llama3.2:3b)</p>
                                 <select
                                     value={config.extraction_model}
                                     onChange={(e) => setConfig((c) => ({ ...c, extraction_model: e.target.value }))}
@@ -147,7 +147,7 @@ export function ModelsSection({ config, setConfig, hasAdvancedCustomizations, de
                                     Stage 2 — Reasoning Model
                                     {!config.reasoning_model && <span className="ml-2 text-amber-400">required</span>}
                                 </span>
-                                <p className="text-[11px] text-slate-600 mt-0.5">Financial signal generation (e.g. qwen3:9b)</p>
+                                <p className="text-xs text-slate-500 mt-0.5">Financial signal generation (e.g. qwen3:9b)</p>
                                 <select
                                     value={config.reasoning_model}
                                     onChange={(e) => setConfig((c) => ({ ...c, reasoning_model: e.target.value }))}
@@ -163,8 +163,8 @@ export function ModelsSection({ config, setConfig, hasAdvancedCustomizations, de
                         {config.extraction_model && config.reasoning_model && (
                             <div className="rounded-xl border border-blue-800/40 bg-blue-500/5 px-4 py-3 text-xs text-slate-300 space-y-0.5">
                                 <p className="font-semibold text-blue-300 mb-1">Two-stage pipeline ready</p>
-                                <p><span className="text-slate-500">Stage 1 — </span>{modelLabel(config.extraction_model, modelOptions)}</p>
-                                <p><span className="text-slate-500">Stage 2 — </span>{modelLabel(config.reasoning_model, modelOptions)}</p>
+                                <p><span className="text-slate-400">Stage 1 — </span>{modelLabel(config.extraction_model, modelOptions)}</p>
+                                <p><span className="text-slate-400">Stage 2 — </span>{modelLabel(config.reasoning_model, modelOptions)}</p>
                             </div>
                         )}
                     </div>
@@ -177,8 +177,8 @@ export function ModelsSection({ config, setConfig, hasAdvancedCustomizations, de
                         </p>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                             <label className="block">
-                                <span className="text-xs text-slate-400">Stage 1 — Extraction Model <span className="text-slate-600">(optional)</span></span>
-                                <p className="text-[11px] text-slate-600 mt-0.5">Entity mapping & article filtering (e.g. llama3.2:3b)</p>
+                                <span className="text-xs text-slate-400">Stage 1 — Extraction Model <span className="text-slate-500">(optional)</span></span>
+                                <p className="text-xs text-slate-500 mt-0.5">Entity mapping & article filtering (e.g. llama3.2:3b)</p>
                                 <select
                                     value={config.extraction_model}
                                     onChange={(e) => setConfig((c) => ({ ...c, extraction_model: e.target.value }))}
@@ -191,8 +191,8 @@ export function ModelsSection({ config, setConfig, hasAdvancedCustomizations, de
                                 </select>
                             </label>
                             <label className="block">
-                                <span className="text-xs text-slate-400">Stage 2 — Reasoning Model <span className="text-slate-600">(optional)</span></span>
-                                <p className="text-[11px] text-slate-600 mt-0.5">Financial signal generation (e.g. qwen3:9b)</p>
+                                <span className="text-xs text-slate-400">Stage 2 — Reasoning Model <span className="text-slate-500">(optional)</span></span>
+                                <p className="text-xs text-slate-500 mt-0.5">Financial signal generation (e.g. qwen3:9b)</p>
                                 <select
                                     value={config.reasoning_model}
                                     onChange={(e) => setConfig((c) => ({ ...c, reasoning_model: e.target.value }))}
@@ -210,8 +210,8 @@ export function ModelsSection({ config, setConfig, hasAdvancedCustomizations, de
                                 {config.extraction_model && config.reasoning_model ? (
                                     <>
                                         <p className="font-semibold text-blue-300 mb-1">Two-stage pipeline active</p>
-                                        <p><span className="text-slate-500">Stage 1 — </span>{modelLabel(config.extraction_model, modelOptions)}</p>
-                                        <p><span className="text-slate-500">Stage 2 — </span>{modelLabel(config.reasoning_model, modelOptions)}</p>
+                                        <p><span className="text-slate-400">Stage 1 — </span>{modelLabel(config.extraction_model, modelOptions)}</p>
+                                        <p><span className="text-slate-400">Stage 2 — </span>{modelLabel(config.reasoning_model, modelOptions)}</p>
                                     </>
                                 ) : (
                                     <p className="text-amber-400">Single-stage mode — set both models to enable two-stage pipeline.</p>

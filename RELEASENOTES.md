@@ -1,5 +1,11 @@
 # Release Notes
 
+## 🎨 UI redesign 1/5: design tokens, typography & nav chrome (#65)
+
+- **Typography** — 14px base body; nothing below 12px (all 266 `text-[9-11px]` uses raised to `text-xs`); dim greys lifted one step (`slate-500`→`400`, `600`→`500`) and `slate-500` itself brightened for contrast on navy. Numbers are tabular app-wide (prices, P&L, confidence, hashes align).
+- **Card tiers** — new `.card-primary` / `.card-secondary` / `.card-flat` and `.label-caps` utilities in `globals.css` for the page-by-page redesign that follows.
+- **Nav** — primary workflows (Dashboard, Trading, Trade List, Admin) stay prominent; Alpha Analytics, News & Filings, Discovery and Health move into a **More** menu. Every destination now has a one-line plain-language description (More menu, mobile menu, tooltips) so new users can tell what each page is for. Status and auto-run countdown are one compact pill. All 8 routes remain reachable on desktop and in the narrow/mobile menu.
+
 ## 🎨 UI/UX overhaul (#63)
 
 - **One page chrome (`PageShell`)** — single header per page (title / subtitle / actions / optional toolbar), pinned directly under the global nav (no more two sticky bars overlapping), standard `max-w-7xl` width and heading style on every page; emoji/gradient titles and the duplicate brand removed. `AppHeader` deleted.

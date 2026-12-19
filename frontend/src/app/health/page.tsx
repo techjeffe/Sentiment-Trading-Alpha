@@ -142,7 +142,7 @@ export default function HealthPage() {
         <GlassCard>
           <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
             <div>
-              <p className="text-[11px] uppercase tracking-[0.22em] text-slate-400">Overall</p>
+              <p className="text-xs uppercase tracking-[0.22em] text-slate-400">Overall</p>
               <div className={`inline-flex mt-3 rounded-full border px-3 py-1 text-sm font-semibold ${statusTone(overallStatus)}`}>
                 {loading ? "Loading..." : overallStatus}
               </div>
@@ -152,20 +152,20 @@ export default function HealthPage() {
             </div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 lg:min-w-[34rem]">
               <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-4">
-                <p className="text-[11px] uppercase tracking-wider text-slate-500">Running Model</p>
+                <p className="text-xs uppercase tracking-wider text-slate-400">Running Model</p>
                 <p className="text-sm text-cyan-300 font-semibold mt-2 break-all">{activeModel}</p>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-4">
-                <p className="text-[11px] uppercase tracking-wider text-slate-500">Avg Run Time</p>
+                <p className="text-xs uppercase tracking-wider text-slate-400">Avg Run Time</p>
                 <p className="text-sm text-white font-semibold mt-2">{formatDurationMs(health?.analysis.avg_runtime_ms)}</p>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-4">
-                <p className="text-[11px] uppercase tracking-wider text-slate-500">Last Data Pull</p>
+                <p className="text-xs uppercase tracking-wider text-slate-400">Last Data Pull</p>
                 <p className="text-sm text-white font-semibold mt-2">{latestPull?.status || "unknown"}</p>
                 <p className="text-xs text-slate-400 mt-1">{formatRelativeDate(latestPull?.checked_at)}</p>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-4">
-                <p className="text-[11px] uppercase tracking-wider text-slate-500">Uptime</p>
+                <p className="text-xs uppercase tracking-wider text-slate-400">Uptime</p>
                 <p className="text-sm text-white font-semibold mt-2">{formatUptime(health?.runtime.uptime_seconds || 0)}</p>
               </div>
             </div>
@@ -174,7 +174,7 @@ export default function HealthPage() {
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <GlassCard className="lg:col-span-2">
-            <p className="text-[11px] uppercase tracking-[0.22em] text-emerald-300">What The User Probably Cares About</p>
+            <p className="text-xs uppercase tracking-[0.22em] text-emerald-300">What The User Probably Cares About</p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-5">
               <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-4">
                 <p className="text-sm font-semibold text-white">Model runtime</p>
@@ -210,7 +210,7 @@ export default function HealthPage() {
           </GlassCard>
 
           <GlassCard>
-            <p className="text-[11px] uppercase tracking-[0.22em] text-blue-300">System Details</p>
+            <p className="text-xs uppercase tracking-[0.22em] text-blue-300">System Details</p>
             <div className="space-y-3 mt-5 text-sm">
               <div className="flex justify-between border-b border-slate-700/40 pb-2">
                 <span className="text-slate-400">Database</span>
@@ -249,7 +249,7 @@ export default function HealthPage() {
         </div>
 
         <GlassCard>
-          <p className="text-[11px] uppercase tracking-[0.22em] text-slate-400">Recent Data Pull Events</p>
+          <p className="text-xs uppercase tracking-[0.22em] text-slate-400">Recent Data Pull Events</p>
           <div className="mt-5 space-y-3">
             {(health?.data_pulls.recent || []).length === 0 ? (
               <p className="text-sm text-slate-400">No data-pull activity has been recorded yet.</p>

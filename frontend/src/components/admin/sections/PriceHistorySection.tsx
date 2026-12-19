@@ -22,7 +22,7 @@ export function PriceHistorySection({
             <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
                 <div>
                     <h2 className="text-sm font-semibold text-slate-300">Price History</h2>
-                    <p className="text-xs text-slate-500 mt-1">
+                    <p className="text-xs text-slate-400 mt-1">
                         Daily OHLCV coverage for tracked symbols. Helps the strategy compute indicators and verify symbol readiness before trading.
                     </p>
                 </div>
@@ -52,7 +52,7 @@ export function PriceHistorySection({
 
                     <div className="overflow-x-auto rounded-3xl border border-slate-800 bg-slate-950/70">
                         <table className="min-w-full text-left text-xs text-slate-300">
-                            <thead className="border-b border-slate-800 bg-slate-900/80 text-slate-500">
+                            <thead className="border-b border-slate-800 bg-slate-900/80 text-slate-400">
                                 <tr>
                                     <th className="px-4 py-3">Symbol</th>
                                     <th className="px-4 py-3">Rows</th>
@@ -69,7 +69,7 @@ export function PriceHistorySection({
                                         <td className="px-4 py-3 text-slate-400">{info.earliest_date ?? "—"}</td>
                                         <td className="px-4 py-3 text-slate-400">{info.latest_date ?? "—"}</td>
                                         <td className="px-4 py-3">
-                                            <span className={`inline-flex rounded-full px-2 py-1 text-[10px] uppercase tracking-[0.18em] ${info.ready ? "bg-emerald-600/15 text-emerald-300" : "bg-amber-600/15 text-amber-300"}`}>
+                                            <span className={`inline-flex rounded-full px-2 py-1 text-xs uppercase tracking-[0.18em] ${info.ready ? "bg-emerald-600/15 text-emerald-300" : "bg-amber-600/15 text-amber-300"}`}>
                                                 {info.ready ? "Ready" : "Pending"}
                                             </span>
                                         </td>
@@ -80,7 +80,7 @@ export function PriceHistorySection({
                     </div>
                 </>
             ) : (
-                <p className="text-xs text-slate-500 italic">Loading status…</p>
+                <p className="text-xs text-slate-400 italic">Loading status…</p>
             )}
 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -98,7 +98,7 @@ export function PriceHistorySection({
                     </span>
                 )}
             </div>
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-slate-500">
                 Fetches symbol history in batches with rate-limit spacing. If interrupted, existing data remains and the next pull resumes remaining symbols.
             </p>
         </section>

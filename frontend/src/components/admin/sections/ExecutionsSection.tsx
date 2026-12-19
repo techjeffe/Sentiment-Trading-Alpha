@@ -25,7 +25,7 @@ export function ExecutionsSection({ unexecutedTrades, deletingId, deleteError, d
         <section id="executions" className="scroll-mt-24 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-4">
             <div>
                 <h2 className="text-sm font-semibold text-slate-200">Manage Executions</h2>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-xs text-slate-400 mt-1">
                     Remove an execution record if it was entered by mistake. The trade recommendation will remain but revert to unexecuted.
                 </p>
             </div>
@@ -46,7 +46,7 @@ export function ExecutionsSection({ unexecutedTrades, deletingId, deleteError, d
                                 </span>
                                 <span className="text-slate-400">{trade.leverage}</span>
                                 <span className="text-slate-400">@ ${trade.entry_price.toFixed(2)}</span>
-                                <span className="text-slate-500 text-xs">
+                                <span className="text-slate-400 text-xs">
                                     {formatTs(trade.recommended_at, timeZone)}
                                 </span>
                             </div>
@@ -62,7 +62,7 @@ export function ExecutionsSection({ unexecutedTrades, deletingId, deleteError, d
                     ))}
                 </div>
             ) : (
-                <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-5 text-sm text-slate-500">
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-5 text-sm text-slate-400">
                     No execution records are available to manage right now.
                 </div>
             )}

@@ -236,7 +236,7 @@ export default function TradeListPage() {
     if (v > 1_000_000) return "text-green-300 bg-green-500/20 border-green-500/50";
     if (v > 500_000) return "text-blue-300 bg-blue-500/20 border-blue-500/50";
     if (v > 100_000) return "text-slate-300 bg-slate-500/20 border-slate-500/50";
-    return "text-slate-500 bg-slate-800/60 border-slate-700/50";
+    return "text-slate-400 bg-slate-800/60 border-slate-700/50";
   };
 
   const formatMoney = (v: number) => {
@@ -545,7 +545,7 @@ export default function TradeListPage() {
                 <p className="text-slate-400 text-lg mb-4">
                   No opportunities in your {statusFilter}
                 </p>
-                <p className="text-slate-500 text-sm">
+                <p className="text-slate-400 text-sm">
                   New opportunities are automatically added when discovered in news analysis. Run discovery to find new trades.
                 </p>
               </div>

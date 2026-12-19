@@ -84,7 +84,7 @@ export default function ModelComparePanel({
                         <div className="flex items-center justify-between mb-4">
                             <h2 className="text-sm font-semibold text-slate-300">Golden Dataset Comparison</h2>
                             {goldenBaselineResult && (
-                                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-500/20 text-blue-300">
+                                <span className="text-xs font-bold px-2 py-0.5 rounded bg-blue-500/20 text-blue-300">
                                     {goldenDatasetRequestId.slice(0, 8)}
                                 </span>
                             )}
@@ -107,11 +107,11 @@ export default function ModelComparePanel({
                         {benchmarkResults.length > 0 && (
                             <div className="mt-4">
                                 <div className="flex items-center justify-between mb-3">
-                                    <p className="text-[10px] uppercase tracking-wider text-slate-500">Benchmark Results ({benchmarkResults.length})</p>
+                                    <p className="text-xs uppercase tracking-wider text-slate-400">Benchmark Results ({benchmarkResults.length})</p>
                                     <button
                                         type="button"
                                         onClick={onClearBenchmarks}
-                                        className="text-xs text-slate-500 hover:text-slate-300 transition-colors"
+                                        className="text-xs text-slate-400 hover:text-slate-300 transition-colors"
                                     >
                                         Clear
                                     </button>
@@ -124,7 +124,7 @@ export default function ModelComparePanel({
                                         >
                                             <div className="flex items-center justify-between mb-2">
                                                 <span className="text-xs font-mono text-slate-300">{benchmark.request_id.slice(0, 8)}...</span>
-                                                <span className="text-[10px] text-slate-500">{benchmark.model_inputs ? `${benchmark.model_inputs.articles?.length ?? 0} articles` : "No data"}</span>
+                                                <span className="text-xs text-slate-400">{benchmark.model_inputs ? `${benchmark.model_inputs.articles?.length ?? 0} articles` : "No data"}</span>
                                             </div>
                                             <div className="flex items-center gap-2">
                                                 <span className={`text-xs font-bold ${
@@ -134,7 +134,7 @@ export default function ModelComparePanel({
                                                 }`}>
                                                     {benchmark.trading_signal?.signal_type || "HOLD"}
                                                 </span>
-                                                <span className="text-xs text-slate-500">
+                                                <span className="text-xs text-slate-400">
                                                     {benchmark.trading_signal?.confidence_score ? `${Math.round(benchmark.trading_signal.confidence_score * 100)}%` : "N/A"}
                                                 </span>
                                             </div>
@@ -146,7 +146,7 @@ export default function ModelComparePanel({
 
                         {/* Rerun controls */}
                         <div className="mt-4 pt-4 border-t border-slate-700/40">
-                            <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-3">Rerun with Different Model</p>
+                            <p className="text-xs uppercase tracking-wider text-slate-400 mb-3">Rerun with Different Model</p>
                             <div className="flex flex-wrap gap-2">
                                 {availableModelsList.map((model) => (
                                     <button
@@ -201,7 +201,7 @@ export default function ModelComparePanel({
 
                     <div className="grid grid-cols-2 gap-3 mb-4">
                         <div>
-                            <label className="text-[10px] uppercase tracking-wider text-slate-500 mb-1.5 block">Baseline</label>
+                            <label className="text-xs uppercase tracking-wider text-slate-400 mb-1.5 block">Baseline</label>
                             <select
                                 value={selectedBaseline}
                                 onChange={(e) => setSelectedBaseline(e.target.value)}
@@ -216,7 +216,7 @@ export default function ModelComparePanel({
                             </select>
                         </div>
                         <div>
-                            <label className="text-[10px] uppercase tracking-wider text-slate-500 mb-1.5 block">Comparison</label>
+                            <label className="text-xs uppercase tracking-wider text-slate-400 mb-1.5 block">Comparison</label>
                             <select
                                 value={selectedComparison}
                                 onChange={(e) => setSelectedComparison(e.target.value)}

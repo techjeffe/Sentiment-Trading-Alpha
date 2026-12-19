@@ -33,7 +33,7 @@ export function DangerZoneModal({
                     </div>
                 </div>
                 <div>
-                    <label className="block text-xs text-slate-500 mb-2">
+                    <label className="block text-xs text-slate-400 mb-2">
                         Type <span className="font-mono text-red-400">RESET</span> to confirm
                     </label>
                     <input
@@ -42,7 +42,7 @@ export function DangerZoneModal({
                         onChange={(e) => setResetConfirmText(e.target.value)}
                         placeholder="RESET"
                         autoFocus
-                        className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm font-mono text-white outline-none focus:border-red-500 placeholder:text-slate-600"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm font-mono text-white outline-none focus:border-red-500 placeholder:text-slate-500"
                     />
                 </div>
                 {resetStatus && (

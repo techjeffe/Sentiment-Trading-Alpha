@@ -668,7 +668,7 @@ export default function Home() {
             subtitle={`${trackedSymbols.join(" · ")} | Geopolitical sentiment → trade signal`}
             actions={
                 <>
-                    <span className="hidden sm:flex items-center gap-1.5 text-xs text-slate-500">
+                    <span className="hidden sm:flex items-center gap-1.5 text-xs text-slate-400">
                         <Clock size={11} />
                         {config.auto_run_enabled ? `Auto-run in ${mm}:${ss.toString().padStart(2, "0")}` : "Auto-run disabled"}
                     </span>
@@ -701,7 +701,7 @@ export default function Home() {
                             );
                         })}
                     </div>
-                    <label className="flex items-center gap-2 text-xs text-slate-500 hover:text-slate-300 cursor-pointer select-none">
+                    <label className="flex items-center gap-2 text-xs text-slate-400 hover:text-slate-300 cursor-pointer select-none">
                         <input
                             type="checkbox"
                             checked={advancedMode}
@@ -726,19 +726,19 @@ export default function Home() {
                             <div key={symbol} className="shrink-0 rounded-xl border border-slate-700/50 bg-slate-800/50 px-3 py-2 min-w-[7.5rem]" title={q.is_stale ? "cached quote" : q.session || ""}>
                                 <div className="flex items-center justify-between gap-3">
                                     <span className="text-xs font-bold text-slate-200">{symbol}</span>
-                                    <span className={`text-[11px] font-mono ${up ? "text-emerald-400" : "text-red-400"}`}>{up ? "+" : ""}{q.change_pct.toFixed(2)}%</span>
+                                    <span className={`text-xs font-mono ${up ? "text-emerald-400" : "text-red-400"}`}>{up ? "+" : ""}{q.change_pct.toFixed(2)}%</span>
                                 </div>
-                                <div className="text-sm font-bold font-mono">{q.price.toFixed(2)}{q.is_stale && <span className="text-[10px] text-slate-500 ml-1">cached</span>}</div>
+                                <div className="text-sm font-bold font-mono">{q.price.toFixed(2)}{q.is_stale && <span className="text-xs text-slate-400 ml-1">cached</span>}</div>
                             </div>
                         );
                     })
                 ) : (
-                    <p className="text-xs text-slate-600 italic">Loading prices…</p>
+                    <p className="text-xs text-slate-500 italic">Loading prices…</p>
                 )}
             </div>
 
             {result && (
-                <p className="text-xs text-slate-500 -mt-3">
+                <p className="text-xs text-slate-400 -mt-3">
                     Last run: {result.posts_scraped} articles · {result.symbols_analyzed?.join(", ")} · {(result.processing_time_ms / 1000).toFixed(1)}s
                 </p>
             )}
@@ -845,15 +845,15 @@ export default function Home() {
                         {!result && !isAnalyzing && feed.length === 0 && !error && (
                             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
                                 <GlassCard className="text-center py-8">
-                                    <p className="text-slate-500 text-xs uppercase tracking-widest mb-2">Ready</p>
+                                    <p className="text-slate-400 text-xs uppercase tracking-widest mb-2">Ready</p>
                                     <h2 className="text-2xl font-black mb-2 bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-emerald-400">
                                         Geopolitical Sentiment → Trade Signal
                                     </h2>
-                                    <p className="text-slate-500 text-sm max-w-md mx-auto">
+                                    <p className="text-slate-400 text-sm max-w-md mx-auto">
                                         Fetches live headlines, runs local Ollama sentiment analysis with {activeModelLabel},
                                         generates BUY/SELL signals for {trackedSymbols.join(", ")} and tracks live paper P&L over time.
                                     </p>
-                                    <p className="text-slate-600 text-xs mt-4">
+                                    <p className="text-slate-500 text-xs mt-4">
                                         {config.auto_run_enabled ? `Auto-runs in ${mm}:${ss.toString().padStart(2, "0")}` : "Auto-run disabled in admin settings"}
                                     </p>
                                 </GlassCard>
@@ -889,7 +889,7 @@ export default function Home() {
                                     {logItems.length > 0 && (
                                         <div className="mb-3 space-y-0">
                                             {[...logItems].reverse().map((item, i) => (
-                                                <div key={i} className="flex items-start gap-2 py-0.5 text-xs text-slate-500 font-mono">
+                                                <div key={i} className="flex items-start gap-2 py-0.5 text-xs text-slate-400 font-mono">
                                                     <span className="text-slate-700 shrink-0">›</span>
                                                     <span>{item.message}</span>
                                                 </div>
@@ -968,7 +968,7 @@ export default function Home() {
                                 })()}
                             </div>
                             <div className="mb-4 rounded-xl border border-slate-700/50 bg-slate-900/50 px-3 py-2 text-xs">
-                                <p className="text-slate-500 uppercase tracking-wider mb-1">Runtime</p>
+                                <p className="text-slate-400 uppercase tracking-wider mb-1">Runtime</p>
                                 {(() => {
                                     const isCloud = config.inference_backend === "openai";
                                     const hasLocal = config.local_models && config.local_models.length > 0;
@@ -1034,30 +1034,30 @@ export default function Home() {
                                 className="w-full flex items-center justify-between text-sm font-semibold text-slate-300 mb-0"
                             >
                                 <span>Signal Logic</span>
-                                <span className="text-slate-500 text-xs">{signalLogicExpanded ? "▲" : "▼"} {signalLogicExpanded ? "Hide" : "Show"}</span>
+                                <span className="text-slate-400 text-xs">{signalLogicExpanded ? "▲" : "▼"} {signalLogicExpanded ? "Hide" : "Show"}</span>
                             </button>
                             {signalLogicExpanded && (
                                 <div className="space-y-3 mt-3">
                                     {/* Score explanations */}
                                     <div className="space-y-2 pb-3 border-b border-slate-700/30">
-                                        <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Score Components</p>
+                                        <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Score Components</p>
                                         {SIGNAL_METRICS.map(({ key, label, range, desc, color }) => (
                                             <div key={key} className="bg-slate-800/40 rounded-lg p-2.5">
                                                 <div className="flex items-center justify-between mb-0.5">
                                                     <p className={`text-xs font-bold ${color}`}>{label}</p>
-                                                    <span className="text-[10px] font-mono text-slate-500">{range}</span>
+                                                    <span className="text-xs font-mono text-slate-400">{range}</span>
                                                 </div>
-                                                <p className="text-[11px] text-slate-400 leading-relaxed">{desc}</p>
+                                                <p className="text-xs text-slate-400 leading-relaxed">{desc}</p>
                                             </div>
                                         ))}
                                     </div>
                                     {/* Signal rules */}
                                     <div className="space-y-2">
-                                        <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Signal Triggers</p>
+                                        <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Signal Triggers</p>
                                         {SIGNAL_RULES.map(({ border, bg, label, labelColor, desc }) => (
                                             <div key={label} className={`border-l-4 ${border} ${bg} p-2.5 rounded-r-lg`}>
                                                 <p className={`text-xs font-bold uppercase ${labelColor}`}>{label}</p>
-                                                <p className="text-[11px] font-mono text-slate-400 mt-0.5">{desc}</p>
+                                                <p className="text-xs font-mono text-slate-400 mt-0.5">{desc}</p>
                                             </div>
                                         ))}
                                     </div>

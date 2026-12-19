@@ -61,7 +61,7 @@ export default function DebugPanel({ result }: DebugPanelProps) {
                 <button
                     type="button"
                     onClick={() => setShowRawJson(!showRawJson)}
-                    className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-300 transition-colors"
+                    className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-300 transition-colors"
                 >
                     {showRawJson ? <EyeOff size={14} /> : <Eye size={14} />}
                     {showRawJson ? "Hide JSON" : "Show JSON"}
@@ -73,11 +73,11 @@ export default function DebugPanel({ result }: DebugPanelProps) {
                     <button
                         type="button"
                         onClick={() => copyToClipboard(JSON.stringify(result, null, 2))}
-                        className="absolute top-2 right-2 text-xs text-slate-500 hover:text-slate-300 transition-colors"
+                        className="absolute top-2 right-2 text-xs text-slate-400 hover:text-slate-300 transition-colors"
                     >
                         <Copy size={14} />
                     </button>
-                    <pre className="max-h-[600px] overflow-auto text-[10px] text-slate-400 font-mono bg-slate-900/50 p-4 rounded-lg border border-slate-700/40">
+                    <pre className="max-h-[600px] overflow-auto text-xs text-slate-400 font-mono bg-slate-900/50 p-4 rounded-lg border border-slate-700/40">
                         {JSON.stringify(result, null, 2)}
                     </pre>
                 </div>
@@ -106,11 +106,11 @@ export default function DebugPanel({ result }: DebugPanelProps) {
                                         {section.key === "modelInputs" && (
                                             <>
                                                 <div>
-                                                    <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Articles</p>
+                                                    <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Articles</p>
                                                     <div className="max-h-40 overflow-y-auto space-y-1">
                                                         {(content.articles as any[]).map((article: any, idx: number) => (
                                                             <div key={idx} className="text-xs text-slate-400">
-                                                                <span className="font-mono text-slate-500">[{idx}]</span>{" "}
+                                                                <span className="font-mono text-slate-400">[{idx}]</span>{" "}
                                                                 {article.title}
                                                             </div>
                                                         ))}
@@ -118,7 +118,7 @@ export default function DebugPanel({ result }: DebugPanelProps) {
                                                 </div>
                                                 {content.per_symbol_prompts && (
                                                     <div>
-                                                        <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Per-Symbol Prompts</p>
+                                                        <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Per-Symbol Prompts</p>
                                                         {Object.entries(content.per_symbol_prompts).map(([key, value]) => (
                                                             <div key={key} className="mb-2">
                                                                 <p className="text-xs font-mono text-blue-400 mb-1">{key}:</p>
@@ -134,7 +134,7 @@ export default function DebugPanel({ result }: DebugPanelProps) {
                                             <>
                                                 {content.signal_changes && (
                                                     <div>
-                                                        <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Signal Changes</p>
+                                                        <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Signal Changes</p>
                                                         {(content.signal_changes as any[]).map((change: any, idx: number) => (
                                                             <div key={idx} className="mb-2 p-2 rounded bg-slate-900/50">
                                                                 <p className="text-xs font-mono text-slate-300">{change.symbol}</p>
@@ -155,20 +155,20 @@ export default function DebugPanel({ result }: DebugPanelProps) {
                                             <>
                                                 <div className="grid grid-cols-2 gap-2 text-xs">
                                                     <div>
-                                                        <span className="text-slate-500">Total Items: </span>
+                                                        <span className="text-slate-400">Total Items: </span>
                                                         <span className="font-mono text-slate-300">{content.total_items}</span>
                                                     </div>
                                                     <div>
-                                                        <span className="text-slate-500">Selected: </span>
+                                                        <span className="text-slate-400">Selected: </span>
                                                         <span className="font-mono text-slate-300">{content.selected_article_ids?.length ?? 0}</span>
                                                     </div>
                                                 </div>
                                                 {content.selected_urls && (
                                                     <div>
-                                                        <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Selected URLs</p>
+                                                        <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Selected URLs</p>
                                                         <div className="max-h-40 overflow-y-auto space-y-1">
                                                             {(content.selected_urls as string[]).map((url: string, idx: number) => (
-                                                                <p key={idx} className="text-[10px] font-mono text-slate-500 break-all">
+                                                                <p key={idx} className="text-xs font-mono text-slate-400 break-all">
                                                                     {idx + 1}. {url}
                                                                 </p>
                                                             ))}
@@ -183,10 +183,10 @@ export default function DebugPanel({ result }: DebugPanelProps) {
                                                 {Object.entries(content).map(([symbol, data]: [string, any]) => (
                                                     <div key={symbol} className="p-2 rounded bg-slate-900/50">
                                                         <p className="text-xs font-bold text-slate-300 mb-1">{symbol}</p>
-                                                        <div className="grid grid-cols-2 gap-1 text-[10px]">
+                                                        <div className="grid grid-cols-2 gap-1 text-xs">
                                                             {data.metrics?.map((metric: any, idx: number) => (
                                                                 <div key={idx} className="flex justify-between">
-                                                                    <span className="text-slate-500">{metric.label}:</span>
+                                                                    <span className="text-slate-400">{metric.label}:</span>
                                                                     <span className="font-mono text-slate-300">
                                                                         {metric.current ?? "N/A"}
                                                                     </span>

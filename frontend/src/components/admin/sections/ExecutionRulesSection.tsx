@@ -118,11 +118,11 @@ const SECTIONS: SectionDef[] = [
 function Tooltip({ text }: { text: string }) {
     return (
         <span
-            className="group relative ml-1.5 inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full border border-slate-600 text-[10px] font-bold text-slate-400 hover:border-slate-400 hover:text-slate-200"
+            className="group relative ml-1.5 inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full border border-slate-600 text-xs font-bold text-slate-400 hover:border-slate-400 hover:text-slate-200"
             title={text}
         >
             ?
-            <span className="pointer-events-none absolute left-1/2 bottom-full z-50 mb-1.5 hidden w-64 -translate-x-1/2 rounded-lg border border-slate-700 bg-slate-900 p-2.5 text-[11px] font-normal leading-snug text-slate-300 shadow-xl group-hover:block">
+            <span className="pointer-events-none absolute left-1/2 bottom-full z-50 mb-1.5 hidden w-64 -translate-x-1/2 rounded-lg border border-slate-700 bg-slate-900 p-2.5 text-xs font-normal leading-snug text-slate-300 shadow-xl group-hover:block">
                 {text}
             </span>
         </span>
@@ -197,13 +197,13 @@ export function ExecutionRulesSection({ config, setConfig }: ExecutionRulesSecti
             <div className="flex items-start justify-between gap-3">
                 <div>
                     <h2 className="text-sm font-semibold text-slate-200">Execution Rules</h2>
-                    <p className="text-xs text-slate-500 mt-1">
+                    <p className="text-xs text-slate-400 mt-1">
                         Whipsaw filters, leverage de-risk, and position sizing — the four-rule refinement set.
                         Each block starts from its logic_config.json default; toggle <em>Override</em> to tune it from the UI.
                     </p>
                 </div>
                 {overrideCount > 0 && (
-                    <span className="rounded-full border border-amber-700/60 bg-amber-950/30 px-2.5 py-1 text-[11px] text-amber-300">
+                    <span className="rounded-full border border-amber-700/60 bg-amber-950/30 px-2.5 py-1 text-xs text-amber-300">
                         {overrideCount} block{overrideCount > 1 ? "s" : ""} overridden
                     </span>
                 )}
@@ -223,7 +223,7 @@ export function ExecutionRulesSection({ config, setConfig }: ExecutionRulesSecti
                                     <p className="text-sm font-semibold text-slate-200">{section.title}</p>
                                     <Tooltip text={section.tooltip} />
                                 </div>
-                                <p className="text-xs text-slate-500 mt-0.5">{section.blurb}</p>
+                                <p className="text-xs text-slate-400 mt-0.5">{section.blurb}</p>
                             </div>
                             <label className="flex shrink-0 items-center gap-2 text-xs text-slate-400">
                                 <input
@@ -275,7 +275,7 @@ export function ExecutionRulesSection({ config, setConfig }: ExecutionRulesSecti
                                                         const text = e.target.value.trim();
                                                         setField(id, field.key, text || null, text === "");
                                                     }}
-                                                    className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white placeholder:text-slate-600"
+                                                    className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white placeholder:text-slate-500"
                                                 />
                                             </label>
                                         );
@@ -301,7 +301,7 @@ export function ExecutionRulesSection({ config, setConfig }: ExecutionRulesSecti
                                                             text === "",
                                                         );
                                                     }}
-                                                    className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white placeholder:text-slate-600"
+                                                    className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white placeholder:text-slate-500"
                                                 />
                                             </label>
                                         );
@@ -328,7 +328,7 @@ export function ExecutionRulesSection({ config, setConfig }: ExecutionRulesSecti
                                                         if (!Number.isNaN(num)) setField(id, field.key, num, false);
                                                     }
                                                 }}
-                                                className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white placeholder:text-slate-600"
+                                                className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white placeholder:text-slate-500"
                                             />
                                         </label>
                                     );
@@ -340,7 +340,7 @@ export function ExecutionRulesSection({ config, setConfig }: ExecutionRulesSecti
             })}
 
             <div className="flex items-center justify-between gap-3 border-t border-slate-800 pt-4">
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-400">
                     Changes apply on the next analysis run (no restart needed). Blank a field to fall back to its default.
                 </p>
                 <div className="flex items-center gap-2">

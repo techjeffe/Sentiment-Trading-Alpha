@@ -27,7 +27,7 @@ function StepPanel({
     return (
         <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
             <div className="flex items-center gap-3">
-                <span className="rounded-full border border-blue-500/30 bg-blue-500/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-blue-300">
+                <span className="rounded-full border border-blue-500/30 bg-blue-500/10 px-2.5 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-blue-300">
                     {step}
                 </span>
                 <h2 className="text-sm font-semibold text-slate-200">{title}</h2>
@@ -104,12 +104,12 @@ export default function SecretPage() {
             <div className="mx-auto max-w-5xl space-y-6">
                 <div className="flex items-start gap-4">
                     <div>
-                        <p className="text-xs uppercase tracking-[0.3em] text-slate-500">Secret Diagnostics</p>
+                        <p className="text-xs uppercase tracking-[0.3em] text-slate-400">Secret Diagnostics</p>
                         <h1 className="mt-2 text-3xl font-black text-white">Last Run Forensics</h1>
                         <p className="mt-2 text-sm text-slate-400">
                             Request `{data.request_id}` · {data.model_name || "Unknown model"} · {(data.processing_time_ms / 1000).toFixed(2)}s
                         </p>
-                        <p className="mt-1 text-xs text-slate-500">
+                        <p className="mt-1 text-xs text-slate-400">
                             Run occurred: {data.timestamp ? new Date(data.timestamp).toLocaleString("en-US", { timeZoneName: "short" }) : "Unknown"}
                         </p>
                     </div>
@@ -138,7 +138,7 @@ export default function SecretPage() {
                                     <div className="flex items-center justify-between gap-3">
                                         <div>
                                             <p className="text-sm font-semibold text-slate-200">{feed.feed_key || `Feed ${index + 1}`}</p>
-                                            <p className="text-xs text-slate-500 break-all">{feed.feed_url || "No URL recorded"}</p>
+                                            <p className="text-xs text-slate-400 break-all">{feed.feed_url || "No URL recorded"}</p>
                                         </div>
                                         <span className="text-xs text-slate-400">{feed.count || 0} pulled</span>
                                     </div>
@@ -146,12 +146,12 @@ export default function SecretPage() {
                                         {(feed.articles || []).map((article: Record<string, any>, articleIndex: number) => (
                                             <div key={`${article.title || articleIndex}-${articleIndex}`} className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
                                                 <p className="text-sm text-slate-100">{article.title || "Untitled"}</p>
-                                                <p className="mt-1 text-xs text-slate-500">{article.source || "Unknown source"}</p>
+                                                <p className="mt-1 text-xs text-slate-400">{article.source || "Unknown source"}</p>
                                                 <p className="mt-2 text-xs text-slate-400">{article.summary || "No summary saved"}</p>
                                                 {!!article.keywords?.length && (
                                                     <div className="mt-2 flex flex-wrap gap-1.5">
                                                         {article.keywords.map((keyword: string, keywordIndex: number) => (
-                                                            <span key={`${keyword}-${keywordIndex}`} className="rounded border border-blue-500/20 bg-blue-500/10 px-2 py-0.5 text-[10px] text-blue-200">
+                                                            <span key={`${keyword}-${keywordIndex}`} className="rounded border border-blue-500/20 bg-blue-500/10 px-2 py-0.5 text-xs text-blue-200">
                                                                 {keyword}
                                                             </span>
                                                         ))}
@@ -178,18 +178,18 @@ export default function SecretPage() {
                                 <div key={symbol} className="rounded-xl border border-slate-800 bg-slate-950/50 p-4">
                                     <div className="flex items-center justify-between gap-3">
                                         <p className="text-sm font-semibold text-slate-100">{symbol} · Stage 1 prompt/output</p>
-                                        <span className="text-[10px] uppercase text-slate-500">
+                                        <span className="text-xs uppercase text-slate-400">
                                             {String((trace as any)?.mode || "unknown")}
                                             {(trace as any)?.cache_hit ? " · cache" : ""}
                                         </span>
                                     </div>
                                     <div className="mt-3 space-y-4">
                                         <div>
-                                            <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-500">Prompt</p>
+                                            <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-400">Prompt</p>
                                             <JsonBlock value={(trace as any)?.prompt || "No Stage 1 prompt recorded for this symbol."} />
                                         </div>
                                         <div>
-                                            <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-500">Output</p>
+                                            <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-400">Output</p>
                                             <JsonBlock value={{ terms: (trace as any)?.terms || [], raw_response: (trace as any)?.raw_response || "", error: (trace as any)?.error || null }} />
                                         </div>
                                     </div>
@@ -202,9 +202,9 @@ export default function SecretPage() {
                                     <div className="flex items-start justify-between gap-3">
                                         <div>
                                             <p className="text-sm font-semibold text-slate-100">{article.title || "Untitled"}</p>
-                                            <p className="mt-1 text-xs text-slate-500">{article.source || "Unknown source"}</p>
+                                            <p className="mt-1 text-xs text-slate-400">{article.source || "Unknown source"}</p>
                                         </div>
-                                        <span className={`rounded px-2 py-1 text-[10px] uppercase ${article.selected_for_reasoning ? "bg-emerald-500/15 text-emerald-300" : "bg-slate-800 text-slate-400"}`}>
+                                        <span className={`rounded px-2 py-1 text-xs uppercase ${article.selected_for_reasoning ? "bg-emerald-500/15 text-emerald-300" : "bg-slate-800 text-slate-400"}`}>
                                             {article.selected_for_reasoning ? "Used" : "Skipped"}
                                         </span>
                                     </div>
@@ -225,26 +225,26 @@ export default function SecretPage() {
                                 <div className="flex items-center justify-between gap-3">
                                     <div>
                                         <p className="text-sm font-semibold text-slate-100">{symbol} · Stage 2</p>
-                                        <p className="mt-1 text-xs text-slate-500">
+                                        <p className="mt-1 text-xs text-slate-400">
                                             Model {(run as any)?.model || "unknown"} · Signal {(run as any)?.signal_type || "-"} · Confidence {typeof (run as any)?.confidence === "number" ? `${Math.round((run as any).confidence * 100)}%` : "-"}
                                         </p>
                                     </div>
                                 </div>
                                 <div className="mt-4 space-y-4">
                                     <div>
-                                        <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-500">Prompt</p>
+                                        <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-400">Prompt</p>
                                         <JsonBlock value={(run as any)?.prompt || ""} />
                                     </div>
                                     <div>
-                                        <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-500">Raw Model Response</p>
+                                        <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-400">Raw Model Response</p>
                                         <JsonBlock value={(run as any)?.raw_response || ""} />
                                     </div>
                                     <div>
-                                        <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-500">Parsed Payload</p>
+                                        <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-400">Parsed Payload</p>
                                         <JsonBlock value={(run as any)?.parsed_payload || {}} />
                                     </div>
                                     <div>
-                                        <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-500">Final Reasoning</p>
+                                        <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-400">Final Reasoning</p>
                                         <JsonBlock value={(run as any)?.final_reasoning || ""} />
                                     </div>
                                 </div>
@@ -290,7 +290,7 @@ export default function SecretPage() {
                                         <div className="flex items-start justify-between gap-4">
                                             <div>
                                                 <p className="text-sm font-semibold text-slate-100">{review.symbol || "Unknown symbol"}</p>
-                                                <p className="mt-1 text-xs text-slate-500">{review.current_recommendation || "No current recommendation recorded"}</p>
+                                                <p className="mt-1 text-xs text-slate-400">{review.current_recommendation || "No current recommendation recorded"}</p>
                                             </div>
                                             <div className="text-right">
                                                 <p className="text-xs uppercase tracking-[0.2em] text-amber-300">{review.adjusted_signal || "HOLD"}</p>
@@ -319,11 +319,11 @@ export default function SecretPage() {
                                                 <JsonBlock value={review.evidence || []} />
                                             </div>
                                             <div>
-                                                <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-500">Key Risks</p>
+                                                <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-400">Key Risks</p>
                                                 <JsonBlock value={review.key_risks || []} />
                                             </div>
                                             <div>
-                                                <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-500">ATR / Stop Basis</p>
+                                                <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-400">ATR / Stop Basis</p>
                                                 <JsonBlock value={{ stop_loss_pct: review.stop_loss_pct, atr_basis: review.atr_basis, rationale: review.rationale }} />
                                             </div>
                                         </div>
@@ -344,7 +344,7 @@ export default function SecretPage() {
                                                         {change.blue_team_recommendation || "No recommendation"} {"->"} {change.consensus_recommendation || "No recommendation"}
                                                     </p>
                                                 </div>
-                                                <span className="text-[10px] uppercase tracking-[0.2em] text-blue-300">{change.change_type || "unchanged"}</span>
+                                                <span className="text-xs uppercase tracking-[0.2em] text-blue-300">{change.change_type || "unchanged"}</span>
                                             </div>
                                             {!!change.rationale && (
                                                 <p className="mt-2 text-sm text-slate-300">{change.rationale}</p>
@@ -362,11 +362,11 @@ export default function SecretPage() {
                         {!!redTeamDebug?.prompt && (
                             <div className="space-y-4">
                                 <div>
-                                    <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-500">Prompt</p>
+                                    <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-400">Prompt</p>
                                     <JsonBlock value={redTeamDebug.prompt} />
                                 </div>
                                 <div>
-                                    <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-500">Raw Model Response</p>
+                                    <p className="mb-2 text-xs uppercase tracking-[0.2em] text-slate-400">Raw Model Response</p>
                                     <JsonBlock value={redTeamDebug.raw_response || ""} />
                                 </div>
                             </div>

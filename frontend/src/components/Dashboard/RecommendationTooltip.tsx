@@ -27,7 +27,7 @@ export default function RecommendationTooltip({ recommendation }: { recommendati
         >
             <button
                 type="button"
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border ${
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold uppercase tracking-wider border ${
                     isBuy
                         ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
                         : "bg-red-500/10 border-red-500/30 text-red-300"
@@ -35,7 +35,7 @@ export default function RecommendationTooltip({ recommendation }: { recommendati
             >
                 {isBuy ? <ArrowUp size={10} /> : <ArrowDown size={10} />}
                 {recommendation.action}
-                <Info size={9} className="text-slate-500" />
+                <Info size={9} className="text-slate-400" />
             </button>
             {show && (
                 <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-50">

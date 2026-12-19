@@ -35,7 +35,7 @@ export function LiveConfirmModal({
                     </div>
                 </div>
                 <div>
-                    <label className="block text-xs text-slate-500 mb-2">
+                    <label className="block text-xs text-slate-400 mb-2">
                         Type <span className="font-mono text-rose-400">ACTIVATE ALPACA LIVE TRADING</span> to confirm
                     </label>
                     <input
@@ -45,7 +45,7 @@ export function LiveConfirmModal({
                         placeholder="ACTIVATE ALPACA LIVE TRADING"
                         autoFocus
                         maxLength={28}
-                        className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm font-mono text-white outline-none focus:border-rose-500 placeholder:text-slate-600"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm font-mono text-white outline-none focus:border-rose-500 placeholder:text-slate-500"
                     />
                 </div>
                 <div className="flex gap-3 justify-end pt-1">

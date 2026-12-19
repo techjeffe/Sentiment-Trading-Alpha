@@ -45,7 +45,7 @@ function fmt(v: number | null | undefined, decimals = 2): string {
 }
 
 function cellClass(v: number | null | undefined): string {
-  if (v == null) return "text-slate-600 italic";
+  if (v == null) return "text-slate-500 italic";
   if (v > 0) return "text-emerald-400";
   if (v < 0) return "text-red-400";
   return "text-slate-300";
@@ -60,7 +60,7 @@ function Section({ title, subtitle, icon, children }: {
         <span>{icon}</span>
         <h2 className="text-slate-200 font-semibold text-sm">{title}</h2>
       </div>
-      {subtitle && <p className="text-xs text-slate-500 mb-3">{subtitle}</p>}
+      {subtitle && <p className="text-xs text-slate-400 mb-3">{subtitle}</p>}
       {children}
     </section>
   );
@@ -127,31 +127,31 @@ export default function AlphaPage() {
             {/* ── Overview chips ── */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="rounded-xl border border-slate-700 bg-slate-900 p-4">
-                <div className="text-xs text-slate-500 mb-1">Opportunities</div>
+                <div className="text-xs text-slate-400 mb-1">Opportunities</div>
                 <div className="text-2xl font-bold text-white">{data.total_opportunities}</div>
               </div>
               <div className="rounded-xl border border-slate-700 bg-slate-900 p-4">
-                <div className="text-xs text-slate-500 mb-1">Matured outcomes</div>
+                <div className="text-xs text-slate-400 mb-1">Matured outcomes</div>
                 <div className="text-2xl font-bold text-emerald-400">
-                  {data.matured}<span className="text-sm text-slate-500 ml-1">/ {data.total_opportunities}</span>
+                  {data.matured}<span className="text-sm text-slate-400 ml-1">/ {data.total_opportunities}</span>
                 </div>
-                <div className="text-[11px] text-slate-500 mt-1">forward windows elapsed</div>
+                <div className="text-xs text-slate-400 mt-1">forward windows elapsed</div>
               </div>
               <div className="rounded-xl border border-slate-700 bg-slate-900 p-4">
-                <div className="text-xs text-slate-500 mb-1">5d hit rate</div>
+                <div className="text-xs text-slate-400 mb-1">5d hit rate</div>
                 <div className="text-2xl font-bold text-white">
                   {data.matured > 0
                     ? `${Math.round((data.hit_rate_5d.positive / data.hit_rate_5d.n) * 100)}%`
                     : "—"}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-1">
+                <div className="text-xs text-slate-400 mt-1">
                   {data.matured > 0 ? `${data.hit_rate_5d.positive}/${data.hit_rate_5d.n} positive` : "not enough data yet"}
                 </div>
               </div>
               <div className="rounded-xl border border-slate-700 bg-slate-900 p-4">
-                <div className="text-xs text-slate-500 mb-1">Price data last refreshed</div>
+                <div className="text-xs text-slate-400 mb-1">Price data last refreshed</div>
                 <div className="text-base font-bold text-slate-200">{data.last_refresh ?? "—"}</div>
-                <div className="text-[11px] text-slate-500 mt-1">auto-refreshed daily vs {data.benchmark}</div>
+                <div className="text-xs text-slate-400 mt-1">auto-refreshed daily vs {data.benchmark}</div>
               </div>
             </div>
 
@@ -180,7 +180,7 @@ export default function AlphaPage() {
               {hasBuckets ? (
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="text-left text-xs text-slate-500 border-b border-slate-700">
+                    <tr className="text-left text-xs text-slate-400 border-b border-slate-700">
                       <th className="py-2 pr-3">Score</th>
                       <th className="py-2 pr-3">n</th>
                       <th className="py-2 pr-3">immature</th>
@@ -209,7 +209,7 @@ export default function AlphaPage() {
                   </tbody>
                 </table>
               ) : (
-                <p className="text-xs text-slate-500">No scored opportunities yet — run discovery and analysis to populate ratings.</p>
+                <p className="text-xs text-slate-400">No scored opportunities yet — run discovery and analysis to populate ratings.</p>
               )}
             </Section>
 
@@ -223,7 +223,7 @@ export default function AlphaPage() {
                 <div className="max-h-96 overflow-y-auto">
                   <table className="w-full text-sm">
                     <thead className="sticky top-0 bg-slate-900">
-                      <tr className="text-left text-xs text-slate-500 border-b border-slate-700">
+                      <tr className="text-left text-xs text-slate-400 border-b border-slate-700">
                         <th className="py-2 pr-3">Symbol</th>
                         <th className="py-2 pr-3">Score</th>
                         <th className="py-2 pr-3">Status</th>
@@ -243,7 +243,7 @@ export default function AlphaPage() {
                           <tr key={`${s.symbol}-${s.as_of}`} className="border-b border-slate-800">
                             <td className="py-1.5 pr-3 font-semibold text-slate-200">
                               {s.symbol}
-                              {!s.has_prices && <span className="ml-1 text-[10px] text-red-400" title="No price history">⚠</span>}
+                              {!s.has_prices && <span className="ml-1 text-xs text-red-400" title="No price history">⚠</span>}
                             </td>
                             <td className="py-1.5 pr-3">
                               <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${s.score >= 70 ? "bg-green-500/20 text-green-300" : s.score >= 50 ? "bg-blue-500/20 text-blue-300" : s.score >= 30 ? "bg-yellow-500/20 text-yellow-300" : "bg-red-500/20 text-red-300"}`}>
@@ -251,7 +251,7 @@ export default function AlphaPage() {
                               </span>
                             </td>
                             <td className="py-1.5 pr-3 text-slate-400">{s.status}</td>
-                            <td className="py-1.5 pr-3 text-slate-500">{s.as_of}</td>
+                            <td className="py-1.5 pr-3 text-slate-400">{s.as_of}</td>
                             {horizons.map(h => (
                               <td key={h} className={`py-1.5 pr-3 ${cellClass(s.fwd[h] ?? null)}`}>{fmt(s.fwd[h] ?? null)}</td>
                             ))}
@@ -264,7 +264,7 @@ export default function AlphaPage() {
                   </table>
                 </div>
               ) : (
-                <p className="text-xs text-slate-500">No scored opportunities yet.</p>
+                <p className="text-xs text-slate-400">No scored opportunities yet.</p>
               )}
             </Section>
 

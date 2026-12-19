@@ -159,7 +159,7 @@ export function NewsSourceManager({ onSourcesChange }: NewsSourceManagerProps) {
                                     <p className="text-sm font-medium text-slate-200 capitalize">
                                         {categoryName.replace(/_/g, ' ')}
                                     </p>
-                                    <p className="text-xs text-slate-500">
+                                    <p className="text-xs text-slate-400">
                                         {category.enabled_count}/{category.total_count} enabled
                                     </p>
                                 </div>
@@ -197,16 +197,16 @@ export function NewsSourceManager({ onSourcesChange }: NewsSourceManagerProps) {
                                     >
                                         <div className="flex-1 min-w-0">
                                             <p className="text-sm text-slate-200 truncate">{source.name}</p>
-                                            <p className="text-xs text-slate-500 truncate">{source.url}</p>
+                                            <p className="text-xs text-slate-400 truncate">{source.url}</p>
                                             <div className="flex items-center gap-2 mt-1">
-                                                <span className={`text-[10px] px-1.5 py-0.5 rounded ${
+                                                <span className={`text-xs px-1.5 py-0.5 rounded ${
                                                     source.source_type === 'direct_rss' 
                                                         ? 'bg-green-900/30 text-green-400' 
                                                         : 'bg-blue-900/30 text-blue-400'
                                                 }`}>
                                                     {source.source_type === 'direct_rss' ? 'RSS' : 'Google News'}
                                                 </span>
-                                                <span className="text-[10px] text-slate-600">
+                                                <span className="text-xs text-slate-500">
                                                     Priority: {source.priority}
                                                 </span>
                                             </div>

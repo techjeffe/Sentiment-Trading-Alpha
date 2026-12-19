@@ -56,26 +56,26 @@ export default function AnalysisStatusCard({
             {/* Stats */}
             <div className="grid grid-cols-3 gap-4 mb-4">
                 <div>
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Elapsed</p>
+                    <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Elapsed</p>
                     <p className="text-lg font-bold font-mono text-slate-300">
                         {mm}:{ss.toString().padStart(2, "0")}
                     </p>
                 </div>
                 <div>
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">ETA</p>
+                    <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">ETA</p>
                     <p className="text-lg font-bold font-mono text-slate-300">
                         {etaSeconds > 0 ? `${etaMm}:${etaSs.toString().padStart(2, "0")}` : "—"}
                     </p>
                 </div>
                 <div>
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Progress</p>
+                    <p className="text-xs uppercase tracking-wider text-slate-400 mb-1">Progress</p>
                     <p className="text-lg font-bold font-mono text-slate-300">{Math.round(progressPct)}%</p>
                 </div>
             </div>
 
             {/* Reliability indicator */}
             {hasReliableHistory && (
-                <div className="flex items-center gap-1.5 text-[10px] text-emerald-400 mb-3">
+                <div className="flex items-center gap-1.5 text-xs text-emerald-400 mb-3">
                     <CheckCircle2 size={10} />
                     <span>Based on recent analysis history</span>
                 </div>

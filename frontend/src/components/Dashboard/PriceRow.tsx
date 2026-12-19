@@ -7,7 +7,7 @@ export default function PriceRow({ symbol, q }: { symbol: string; q: { price: nu
         <div className="flex items-center justify-between py-1.5 px-1 border-b border-slate-800/30 last:border-0">
             <div>
                 <span className="text-sm font-bold">{symbol}</span>
-                <span className="text-[10px] text-slate-500 ml-2">
+                <span className="text-xs text-slate-400 ml-2">
                     {q.is_stale && "(cached)"}
                     {q.session && ` · ${q.session}`}
                 </span>
@@ -16,7 +16,7 @@ export default function PriceRow({ symbol, q }: { symbol: string; q: { price: nu
                 <div className="text-sm font-bold">
                     {q.price.toFixed(2)}
                 </div>
-                <div className="text-[10px] flex items-center gap-1 justify-end">
+                <div className="text-xs flex items-center gap-1 justify-end">
                     <Icon size={9} className={pos ? "text-emerald-400" : "text-red-400"} />
                     <span className={pos ? "text-emerald-400" : "text-red-400"}>
                         {q.change.toFixed(3)} ({pos ? "+" : ""}{q.change_pct.toFixed(2)}%)

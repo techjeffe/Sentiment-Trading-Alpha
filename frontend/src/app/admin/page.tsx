@@ -1038,7 +1038,7 @@ export default function AdminPage() {
                                 aria-current={selectedSection === opt.value ? "page" : undefined}
                             >
                                 <div className="font-medium">{opt.label}</div>
-                                <div className="text-[11px] text-slate-500 mt-0.5">{opt.description}</div>
+                                <div className="text-xs text-slate-400 mt-0.5">{opt.description}</div>
                             </button>
                         ))}
                     </div>
@@ -1047,7 +1047,7 @@ export default function AdminPage() {
                             <button
                                 type="button"
                                 onClick={handleSwitchToAdvanced}
-                                className="text-xs text-slate-500 hover:text-slate-300"
+                                className="text-xs text-slate-400 hover:text-slate-300"
                             >
                                 Switch to Advanced
                             </button>
@@ -1057,7 +1057,7 @@ export default function AdminPage() {
                                 <button
                                     type="button"
                                     onClick={handleSwitchToBasic}
-                                    className="text-xs text-slate-500 hover:text-slate-300"
+                                    className="text-xs text-slate-400 hover:text-slate-300"
                                 >
                                     {hasAdvancedCustomizations ? "Reset to Basic" : "Switch to Basic"}
                                 </button>
@@ -1247,14 +1247,14 @@ export default function AdminPage() {
                                 <section id="danger-zone" className="scroll-mt-24 rounded-2xl border border-red-900/50 bg-red-950/20 p-5 space-y-4">
                                     <div>
                                         <h2 className="text-sm font-semibold text-red-400">Danger Zone</h2>
-                                        <p className="text-xs text-slate-500 mt-1">
+                                        <p className="text-xs text-slate-400 mt-1">
                                             Irreversible actions. Your config settings are not affected.
                                         </p>
                                     </div>
                                     <div className="flex items-center justify-between gap-4 rounded-xl border border-red-900/40 bg-slate-950/60 px-4 py-3">
                                         <div>
                                             <p className="text-sm font-medium text-slate-200">Reset all data</p>
-                                            <p className="text-xs text-slate-500 mt-0.5">
+                                            <p className="text-xs text-slate-400 mt-0.5">
                                                 Deletes all analysis results, trade recommendations, P&L snapshots, and execution records. Config is preserved.
                                             </p>
                                         </div>

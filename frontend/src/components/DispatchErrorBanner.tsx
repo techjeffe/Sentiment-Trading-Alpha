@@ -86,7 +86,7 @@ export default function DispatchErrorBanner() {
                                 type="button"
                                 onClick={() => void acknowledge(err.id)}
                                 disabled={isAcknowledging === err.id}
-                                className="shrink-0 rounded border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[10px] font-semibold text-red-200 hover:bg-red-500/20 disabled:opacity-50"
+                                className="shrink-0 rounded border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-xs font-semibold text-red-200 hover:bg-red-500/20 disabled:opacity-50"
                             >
                                 {isAcknowledging === err.id ? "..." : "Dismiss"}
                             </button>

@@ -73,11 +73,11 @@ export default function RollingWindowChart({ backtestResults, lookbackDays }: Ro
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
                         <div className="rounded-xl border border-slate-700/60 bg-slate-900/45 p-4">
-                            <p className="text-xs uppercase tracking-wider text-slate-500">Window Count</p>
+                            <p className="text-xs uppercase tracking-wider text-slate-400">Window Count</p>
                             <p className="text-lg font-black text-slate-200 mt-1">{r.walk_forward_steps}</p>
                         </div>
                         <div className="rounded-xl border border-slate-700/60 bg-slate-900/45 p-4">
-                            <p className="text-xs uppercase tracking-wider text-slate-500">Resolved Trades</p>
+                            <p className="text-xs uppercase tracking-wider text-slate-400">Resolved Trades</p>
                             <p className="text-lg font-black text-slate-200 mt-1">{r.total_trades}</p>
                         </div>
                     </div>

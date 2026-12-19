@@ -6,7 +6,12 @@ module.exports = {
         './src/app/**/*.{js,ts,jsx,tsx}',
     ],
     theme: {
-        extend: {},
+        extend: {
+            colors: {
+                // Raised so dim text (slate-500) stays legible on navy surfaces.
+                slate: { 500: '#7f90aa' },
+            },
+        },
     },
     plugins: [],
 }

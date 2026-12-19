@@ -43,7 +43,7 @@ export function PromptOverridesSection({ config, updatePromptOverride }: PromptO
             <div className="flex items-start justify-between gap-4">
                 <div>
                     <h2 className="text-sm font-semibold text-slate-200">Prompt Overrides</h2>
-                    <p className="mt-1 text-xs text-slate-500 max-w-2xl leading-relaxed">
+                    <p className="mt-1 text-xs text-slate-400 max-w-2xl leading-relaxed">
                         Appended to the stage-2 specialist prompt under <span className="font-mono text-slate-400">Additional admin guidance for {"{symbol}"}:</span> — injected per-symbol before the model reasons about signals. Use this to add temporary market context, prioritize data sources, or adjust what the model treats as DIRECT exposure.
                     </p>
                 </div>
@@ -51,12 +51,12 @@ export function PromptOverridesSection({ config, updatePromptOverride }: PromptO
 
             <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3 space-y-1.5">
                 <p className="text-xs font-medium text-slate-300">When to use this</p>
-                <ul className="text-xs text-slate-500 space-y-1 leading-relaxed">
+                <ul className="text-xs text-slate-400 space-y-1 leading-relaxed">
                     <li>• <span className="text-slate-400">Custom symbols</span> — no built-in context exists; this field is the model's only guidance on what drives the asset</li>
                     <li>• <span className="text-slate-400">Default symbols</span> — supplements the built-in specialist focus; useful for current-regime context or source prioritization</li>
                     <li>• <span className="text-slate-400">Earnings windows, macro events</span> — temporarily weight a specific catalyst higher without changing the base profile</li>
                 </ul>
-                <p className="text-xs text-slate-600 mt-2 pt-2 border-t border-slate-800">Leave blank to use the built-in specialist guidance unchanged. Overrides are saved as part of config and apply to every subsequent run until cleared.</p>
+                <p className="text-xs text-slate-500 mt-2 pt-2 border-t border-slate-800">Leave blank to use the built-in specialist guidance unchanged. Overrides are saved as part of config and apply to every subsequent run until cleared.</p>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -67,11 +67,11 @@ export function PromptOverridesSection({ config, updatePromptOverride }: PromptO
                             <div className="flex items-center gap-2 mb-1.5">
                                 <span className="text-xs font-mono text-slate-300">{symbol}</span>
                                 {isCustom ? (
-                                    <span className="rounded-full border border-amber-700/50 bg-amber-950/20 px-2 py-0.5 text-[10px] text-amber-400">
+                                    <span className="rounded-full border border-amber-700/50 bg-amber-950/20 px-2 py-0.5 text-xs text-amber-400">
                                         no built-in context — fill this in
                                     </span>
                                 ) : (
-                                    <span className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-500">
+                                    <span className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-xs text-slate-400">
                                         supplements built-in guidance
                                     </span>
                                 )}
@@ -80,7 +80,7 @@ export function PromptOverridesSection({ config, updatePromptOverride }: PromptO
                                 rows={6}
                                 value={config.symbol_prompt_overrides[symbol] ?? ""}
                                 onChange={(e) => updatePromptOverride(symbol, e.target.value)}
-                                className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-200 leading-relaxed outline-none focus:border-blue-400 placeholder:text-slate-600"
+                                className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-200 leading-relaxed outline-none focus:border-blue-400 placeholder:text-slate-500"
                                 placeholder={getPlaceholder(symbol)}
                             />
                         </label>
