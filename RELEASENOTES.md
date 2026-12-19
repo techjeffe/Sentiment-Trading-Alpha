@@ -1,5 +1,10 @@
 # Release Notes
 
+## 🔧 `.env` no longer overwrites model / URL settings saved in Admin (#107)
+
+- **Bug fixed:** `OPENAI_MODEL`, `OPENAI_BASE_URL`, `OLLAMA_URL` and `INFERENCE_BACKEND` from `.env` were re-applied on **every config read**, so a model, cloud URL or Ollama URL saved in Admin reverted immediately (it looked like the model could not be changed).
+- Environment variables now only **seed** a setting while it is blank or still at its shipped default (`gpt-4o-mini`, `https://api.openai.com/v1`, `http://localhost:11434/api/generate`, backend `ollama`). Anything you choose in Admin wins and survives restarts and rebuilds. To go back to the `.env` value, set the field back to its default.
+- Existing installs: your saved values are unchanged (the current `.env` values were already saved), you can now edit them.
 ## 🧯 Status checks no longer bill a random OpenRouter model (aion-labs/aion-2.0) (#105)
 
 - **Bug fixed:** the cloud status/Test Connection check verified your key by sending a real 1-token chat request to the *alphabetically first* model in the provider's catalog. On OpenRouter that is `aion-labs/aion-2.0`, so it showed up on your key even though the app never uses it. It also reported that model as the "active" one.
