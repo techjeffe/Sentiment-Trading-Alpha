@@ -6,6 +6,10 @@
 - **Manual live "Close" now appears on Trading → Orders.** The close endpoint previously called Alpaca directly and never wrote to `alpaca_orders`, which is all the Orders tab reads, so a queued or rejected close was invisible. Accepted closes are now logged (and picked up by the fill poller); failures are logged as errors with Alpaca's actual message (e.g. `insufficient qty available … held_for_orders`).
 - After a close the UI jumps to the Orders tab with a "close order accepted and pending fill" notice.
 - Order times now show **weekday + date + time** (year added when not the current year); Submitted falls back to created time when Alpaca gave none.
+## 🧹 Trade List items now expire (#79)
+
+- Watchlist opportunities are hidden once their last activity (`analyzed_at`, else `added_at`) is older than `data_retention.trade_list_days` in `logic_config.json` (default **7**; `0` disables). Re-analyzing an item keeps it alive.
+- Expired rows no longer block re-adding the same symbol, are excluded from *Analyze all* (so they can't be silently resurrected) and from the summary counts. Only the watchlist expires; trading/closed rows are untouched. Rows are hidden, not deleted.
 
 ## 🎨 UI redesign 5/5: Admin grouped sections, explicit Save, live-change confirmation (#76)
 
