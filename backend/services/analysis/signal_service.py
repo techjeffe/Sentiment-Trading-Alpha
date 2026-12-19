@@ -158,12 +158,20 @@ class SignalService:
         # ── Regime adaptation: adjust entry threshold based on volatility ──
         _ra = self._L.get("regime_adaptation", {})
         _regime_adaptation_active = self._regime_adaptation_enabled if self._regime_adaptation_enabled is not None else _ra.get("enabled", True)
+        _regime_factor = 1.0
         if _regime_adaptation_active:
             _max_atr = self._max_atr_pct(symbols, price_context)
             if _max_atr >= float(_ra.get("high_vol_atr_pct", 3.0)):
-                entry_threshold *= float(_ra.get("high_vol_multiplier", 1.25))
+                _regime_factor = float(_ra.get("high_vol_multiplier", 1.25))
             elif _max_atr <= float(_ra.get("low_vol_atr_pct", 1.0)):
-                entry_threshold *= float(_ra.get("low_vol_multiplier", 0.80))
+                _regime_factor = float(_ra.get("low_vol_multiplier", 0.80))
+
+        # ── Per-symbol entry calibration (issue #114) ──
+        # by_symbol: absolute per-symbol overrides for the entry gate (seeded from
+        # realized P&L). short_multiplier: asymmetric bar so SHORT entries need a
+        # stronger score. Regime factor still applies on top of both.
+        _by_symbol_et = {str(k).upper(): float(v) for k, v in (_et.get("by_symbol") or {}).items()}
+        _short_mult = max(0.0, float(_et.get("short_multiplier", 1.0) or 1.0))
 
         # ── Continuous entry config ──
         _ce = self._L.get("continuous_entry", {})
@@ -179,6 +187,8 @@ class SignalService:
             specialist_urgency = str(result.get('urgency', 'LOW')).upper()
             previous_rec = previous_recommendations.get(sym) or {}
             previous_action = str(previous_rec.get("action", "") or "").upper().strip()
+            sym_entry_threshold = _by_symbol_et.get(str(sym).upper(), entry_threshold) * _regime_factor
+            sym_short_threshold = sym_entry_threshold * _short_mult
 
             # ── Decay: use separate hold half-life for existing positions ──
             has_existing = bool(previous_action)
@@ -222,7 +232,7 @@ class SignalService:
                         action = "SELL"
                         urgency = specialist_urgency if specialist_signal == "SHORT" else ("HIGH" if abs(effective_directional) > 0.7 else "MEDIUM")
                         short_recommendations += 1
-                    elif effective_directional <= -entry_threshold or (previous_action == "SELL" and effective_directional <= -keep_threshold):
+                    elif effective_directional <= -sym_short_threshold or (previous_action == "SELL" and effective_directional <= -keep_threshold):
                         size_pct = _sigmoid_size_pct(_abs, _ce_mid, _ce_steep, _ce_min, _ce_max, _ce_skip)
                         action = "SELL"
                         urgency = specialist_urgency if specialist_signal == "SHORT" else ("HIGH" if abs(effective_directional) > 0.7 else "MEDIUM")
@@ -250,7 +260,7 @@ class SignalService:
                         action = "BUY"
                         urgency = "LOW"
                         long_recommendations += 1
-                    elif effective_directional >= entry_threshold or (previous_action == "BUY" and effective_directional >= keep_threshold):
+                    elif effective_directional >= sym_entry_threshold or (previous_action == "BUY" and effective_directional >= keep_threshold):
                         size_pct = _sigmoid_size_pct(_abs, _ce_mid, _ce_steep, _ce_min, _ce_max, _ce_skip)
                         action = "BUY"
                         urgency = specialist_urgency if specialist_signal == "LONG" else ("HIGH" if effective_directional > 0.7 else "MEDIUM")
@@ -276,7 +286,7 @@ class SignalService:
             else:
                 # ── Legacy binary entry gate (continuous_entry disabled) ──
                 if effective_directional is not None and (
-                    effective_directional <= -entry_threshold or
+                    effective_directional <= -sym_short_threshold or
                     (previous_action == "SELL" and effective_directional <= -keep_threshold)
                 ):
                     action = "SELL"
@@ -284,7 +294,7 @@ class SignalService:
                     urgency = specialist_urgency if specialist_signal == "SHORT" else ("HIGH" if abs(effective_directional) > 0.7 else "MEDIUM")
                     short_recommendations += 1
                 elif effective_directional is not None and (
-                    effective_directional >= entry_threshold or
+                    effective_directional >= sym_entry_threshold or
                     (previous_action == "BUY" and effective_directional >= keep_threshold)
                 ):
                     action = "BUY"
