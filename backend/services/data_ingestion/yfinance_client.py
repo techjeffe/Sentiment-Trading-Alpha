@@ -141,13 +141,49 @@ class PriceClient:
             print(f"Error fetching extended-hours quote: {e}")
             return {}
 
+    @staticmethod
+    def _get_daily_snapshot(ticker: yf.Ticker) -> Dict[str, Optional[float]]:
+        """Last regular-session close, previous close and day range from daily bars.
+
+        Replaces the deprecated ``Ticker.fast_info`` (same semantics: values for
+        the most recent regular session, previous_close = the session before it).
+        """
+        empty: Dict[str, Optional[float]] = {
+            "last_price": None, "previous_close": None, "day_low": None, "day_high": None,
+        }
+        try:
+            df = ticker.history(period="5d", interval="1d", auto_adjust=False)
+            if df is None or df.empty or "Close" not in df.columns:
+                return empty
+            df = df.dropna(subset=["Close"])
+            if df.empty:
+                return empty
+            last = df.iloc[-1]
+
+            def _f(v) -> Optional[float]:
+                try:
+                    v = float(v)
+                except (TypeError, ValueError):
+                    return None
+                return None if v != v else v
+
+            return {
+                "last_price": _f(last["Close"]),
+                "previous_close": _f(df["Close"].iloc[-2]) if len(df) >= 2 else None,
+                "day_low": _f(last["Low"]) if "Low" in df.columns else None,
+                "day_high": _f(last["High"]) if "High" in df.columns else None,
+            }
+        except Exception as e:
+            print(f"Error fetching daily snapshot: {e}")
+            return empty
+
     def get_realtime_quote(self, symbol: str) -> Optional[Dict[str, Any]]:
         """Fetch a session-aware quote, preferring extended-hours 1m bars when available."""
         try:
             ticker = yf.Ticker(symbol)
-            fi = ticker.fast_info
-            last_price = fi.last_price
-            prev_close = fi.previous_close
+            snap = self._get_daily_snapshot(ticker)
+            last_price = snap["last_price"]
+            prev_close = snap["previous_close"]
             extended_quote = self._get_extended_hours_quote(ticker)
 
             if extended_quote.get("price") is not None:
@@ -163,7 +199,7 @@ class PriceClient:
                 if quote_ts.tzinfo is None:
                     quote_ts = quote_ts.replace(tzinfo=ZoneInfo("UTC"))
                 session = self._classify_market_session(quote_ts)
-                source = "yfinance_fast_info"
+                source = "yfinance_daily_history"
 
             if current_price is None or (isinstance(current_price, float) and (current_price != current_price)):
                 current_price = prev_close
@@ -173,8 +209,8 @@ class PriceClient:
                 "symbol": symbol,
                 "current_price": current_price,
                 "previous_close": prev_close,
-                "day_low": fi.day_low,
-                "day_high": fi.day_high,
+                "day_low": snap["day_low"],
+                "day_high": snap["day_high"],
                 "timestamp": quote_ts,
                 "session": session,
                 "source": source,
