@@ -1,5 +1,8 @@
 # Release Notes
 
+## 🔌 Local "Test Connection" tests Local (#111)
+
+- **Bug fixed:** with Local selected (not yet saved) and a cloud backend saved, Test Connection reported OpenRouter's catalog ("439 models, active: aion-labs/aion-2.0"). It now tests the backend implied by the selected local provider (Ollama, or vLLM for the others) via a validated `backend` query param on `/ollama/status`. It uses the **saved** URL for that backend (no URL is accepted on this unauthenticated route), so save URL edits before testing.
 ## 🧭 Model pickers moved to Models & Providers; local models always listed (#109)
 
 - **Admin → Setup → Models & Providers** now contains everything about models: provider/key/URL (LLM Configuration), then **Analysis depth** and the **Stage 1 / Stage 2 model pickers** (Model Orchestration). They used to be under *Strategy → Risk Profile & Pipeline*, which is why there was nowhere obvious to set a model. *Risk Profile & Pipeline* keeps risk profile, red-team review, article volume and parallel slots. Admin search keywords and the per-section "unsaved" dot follow the move.

@@ -387,10 +387,20 @@ async def get_market_prices(
 
 
 @router.get("/ollama/status", tags=["System"])
-async def get_ollama_runtime_status(db: Session = Depends(get_db)):
-    """Return reachability and active model details from the configured inference backend."""
+async def get_ollama_runtime_status(backend: Optional[str] = None, db: Session = Depends(get_db)):
+    """Return reachability and active model details from an inference backend.
+
+    ``backend`` (ollama | vllm | omlx) lets the Admin UI test the backend the user
+    has selected but not saved yet; it is an enum, never a URL (this route is
+    unauthenticated), so the saved URL for that backend is used. Omitted or
+    invalid -> the saved inference backend.
+    """
     config = get_or_create_app_config(db)
-    backend = str(getattr(config, "inference_backend", "ollama") or "ollama")
+    requested = str(backend or "").strip().lower()
+    if requested in {"ollama", "vllm", "omlx"}:
+        backend = requested
+    else:
+        backend = str(getattr(config, "inference_backend", "ollama") or "ollama")
     try:
         return get_llm_backend_status(backend=backend)
     except Exception as exc:
