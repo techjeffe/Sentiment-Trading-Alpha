@@ -37,6 +37,7 @@ function deriveProviderFromUrl(urlStr: string): string {
 }
 
 // Sections
+import { LiveChangeModal } from "@/components/admin/modals/LiveChangeModal";
 import { OverviewSection } from "@/components/admin/sections/OverviewSection";
 import { TradingLogicSection } from "@/components/admin/sections/TradingLogicSection";
 import { TradingBehaviorSection } from "@/components/admin/sections/TradingBehaviorSection";
@@ -184,6 +185,17 @@ export default function AdminPage() {
         [config, savedConfig]
     );
 
+    // Keys that differ from what is saved, and which of them change real-money behaviour.
+    const changedKeys = useMemo(() => {
+        const a = config as Record<string, unknown>;
+        const b = savedConfig as Record<string, unknown>;
+        return Object.keys({ ...a, ...b }).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+    }, [config, savedConfig]);
+    const LIVE_AFFECTING = /^(risk_|alpaca_|allow_extended_hours|execution_rules|continuous_entry|hold_decay|regime_|reentry_|same_day_|entry_|stop_|take_profit|trail|overnight_|vol_sizing|tracked_symbols$|custom_symbols$|require_ic|ic_scaling|retrace|run_length|counter_trend|cooldown)/;
+    const liveArmed = savedConfig.alpaca_execution_mode === "live" || !!savedConfig.alpaca_live_trading_enabled;
+    const liveChangedKeys = useMemo(() => changedKeys.filter((k) => LIVE_AFFECTING.test(k)), [changedKeys]); // eslint-disable-line react-hooks/exhaustive-deps
+    const [liveGate, setLiveGate] = useState<null | { kind: "save" } | { kind: "mode"; mode: "off" | "paper" }>(null);
+
     const trackedSet = useMemo(() => new Set(config.tracked_symbols), [config.tracked_symbols]);
     const enabledFeeds = useMemo(() => new Set(config.enabled_rss_feeds), [config.enabled_rss_feeds]);
     // Always show all saved custom symbols plus one empty slot for the next entry.
@@ -221,11 +233,12 @@ export default function AdminPage() {
             },
         ];
     const sectionOptions = [
-        { value: "overview", label: "Overview", description: "Risk profile, depth, models, and pipeline posture." },
-        { value: "trading", label: "Trading + Execution", description: "Session guardrails and Alpaca routing." },
-        { value: "execution", label: "Execution Rules", description: "Regime throttle, overnight de-risk, cooldowns, and IC sizing." },
-        { value: "symbols", label: "Symbols + RSS", description: "Tracked symbols, custom names, and feed sources." },
-        { value: "system", label: "System / Telegram", description: "Auto-run, snapshots, remote control, and price-history status." },
+        { group: "Strategy", value: "overview", label: "Risk Profile & Pipeline", description: "Risk profile, analysis depth, and pipeline mode." },
+        { group: "Models", value: "models", label: "Model & Provider Routing", description: "Which models run each stage, local vs. cloud, and API keys." },
+        { group: "Execution", value: "trading", label: "Execution Controls", description: "Session guardrails, Alpaca routing, and arming Live." },
+        { group: "Execution", value: "execution", label: "Execution Rules", description: "Regime throttle, overnight de-risk, cooldowns, and IC sizing." },
+        { group: "Data & System", value: "symbols", label: "Symbols + RSS", description: "Tracked symbols, custom names, and feed sources." },
+        { group: "Data & System", value: "system", label: "System / Telegram", description: "Auto-run, snapshots, remote control, and price-history status." },
     ];
     const riskOptions: Array<{
         key: string;
@@ -1004,42 +1017,71 @@ export default function AdminPage() {
         }
     };
 
+    // Anything that touches real-money execution goes through a typed confirmation.
+    const requestSave = () => {
+        if (liveArmed && liveChangedKeys.length > 0) setLiveGate({ kind: "save" });
+        else void save();
+    };
+    const requestExecutionMode = (mode: "off" | "paper" | "live") => {
+        if (mode === "live") { setShowLiveConfirmModal(true); setLiveConfirmText(""); return; }
+        if (liveArmed) { setLiveGate({ kind: "mode", mode }); return; }
+        void setAlpacaExecutionMode(mode);
+    };
+    const confirmLiveGate = async () => {
+        const gate = liveGate;
+        if (!gate) return;
+        if (gate.kind === "save") await save();
+        else await setAlpacaExecutionMode(gate.mode);
+        setLiveGate(null);
+    };
+    const discardChanges = () => { setConfig(savedConfig); setStatus(""); };
+
     const handleDiscardAndLeave = () => {
         setShowDirtyModal(false);
         router.push(pendingNav!);
     };
 
     const handleSaveAndLeave = async () => {
+        if (liveArmed && liveChangedKeys.length > 0) {
+            // Live-affecting edits need the typed confirmation; the user can leave afterwards.
+            setShowDirtyModal(false);
+            setLiveGate({ kind: "save" });
+            return;
+        }
         await save();
         setShowDirtyModal(false);
         router.push(pendingNav!);
     };
 
-    const handleSaveAndExit = async () => {
-        await save();
-        router.push("/");
-    };
 
     return (
-        <PageShell title="Admin" subtitle="Models, brokerage, trading rules and system settings">
+        <PageShell
+            title="Admin"
+            subtitle="Models, brokerage, trading rules and system settings"
+            actions={isDirty ? <span className="text-sm font-semibold text-amber-300">● Unsaved changes</span> : undefined}
+        >
             <div className="flex gap-8">
                 {/* Sidebar nav */}
                 <nav className="sticky top-36 self-start w-56 hidden md:block">
                     <div className="space-y-1">
-                        {visibleSectionOptions.map((opt) => (
-                            <button
-                                key={opt.value}
-                                type="button"
-                                onClick={() => selectSection(opt.value)}
-                                className={`block w-full text-left py-3 px-3 rounded-xl text-sm transition-colors ${selectedSection === opt.value
-                                    ? "bg-slate-800 text-white shadow-inner"
-                                    : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
-                                    }`}
-                                aria-current={selectedSection === opt.value ? "page" : undefined}
-                            >
-                                <div className="font-medium">{opt.label}</div>
-                                <div className="text-xs text-slate-400 mt-0.5">{opt.description}</div>
-                            </button>
+                        {visibleSectionOptions.map((opt, idx) => (
+                            <div key={opt.value}>
+                                {(idx === 0 || visibleSectionOptions[idx - 1].group !== opt.group) && (
+                                    <p className="label-caps px-3 pt-4 pb-1 first:pt-0">{opt.group}</p>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => selectSection(opt.value)}
+                                    className={`block w-full text-left py-2.5 px-3 rounded-xl text-sm transition-colors ${selectedSection === opt.value
+                                        ? "bg-slate-800 text-white shadow-inner"
+                                        : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
+                                        }`}
+                                    aria-current={selectedSection === opt.value ? "page" : undefined}
+                                >
+                                    <div className="font-medium">{opt.label}</div>
+                                    <div className="text-xs text-slate-400 mt-0.5">{opt.description}</div>
+                                </button>
+                            </div>
                         ))}
                     </div>
                     <div className="mt-6 space-y-2">
@@ -1087,10 +1129,10 @@ export default function AdminPage() {
 
                     <div className="mb-6 flex items-center justify-between">
                         <div>
-                            <h1 className="text-3xl font-bold text-white">Configuration</h1>
-                            <p className="text-sm text-slate-400 mt-1">
-                                Tweak the knobs below to control how the model thinks.
-                                Changes are saved instantly via the floating bar.
+                            <h2 className="text-2xl font-bold text-white">{visibleSectionOptions.find((o) => o.value === selectedSection)?.label ?? "Configuration"}</h2>
+                            <p className="text-sm text-slate-300 mt-1">
+                                {visibleSectionOptions.find((o) => o.value === selectedSection)?.description}
+                                {" "}Edits stay on this page until you press <strong>Save changes</strong>.
                             </p>
                         </div>
                         <div className="hidden md:flex items-center gap-3">
@@ -1161,7 +1203,7 @@ export default function AdminPage() {
                                     clearAlpacaSecrets={clearAlpacaSecrets}
                                     testAlpacaConnection={testAlpacaConnection}
                                     openLiveConfirmModal={() => { setShowLiveConfirmModal(true); setLiveConfirmText(""); }}
-                                    setAlpacaExecutionMode={setAlpacaExecutionMode}
+                                    setAlpacaExecutionMode={requestExecutionMode}
                                     orphanOrders={orphanOrders}
                                     onAcknowledgeOrphan={acknowledgeOrphan}
                                 />
@@ -1204,13 +1246,15 @@ export default function AdminPage() {
                                 )}
                             </>
                         )}
+                        {selectedSection === "models" && (
+                            <CloudLLMSection
+                                config={config}
+                                setConfig={setConfig}
+                                isAdvancedMode={isAdvancedMode}
+                            />
+                        )}
                         {selectedSection === "system" && (
                             <>
-                                <CloudLLMSection
-                                    config={config}
-                                    setConfig={setConfig}
-                                    isAdvancedMode={isAdvancedMode}
-                                />
                                 <SystemSection
                                     config={config} setConfig={setConfig}
                                     timeZone={timeZone} setTimeZone={setTimeZone}
@@ -1273,33 +1317,58 @@ export default function AdminPage() {
                 </div>
             </div>
 
-            {/* Floating save / exit panel */}
-            <div className="fixed bottom-6 right-6 z-40 flex flex-col items-end gap-2">
-                {status && (
-                    <span className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs text-slate-300 shadow">{status}</span>
-                )}
-                <div className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/95 px-3 py-2 shadow-xl backdrop-blur-sm">
-                    <button
-                        type="button"
-                        onClick={() => handleNavigate("/")}
-                        className="rounded-lg px-3 py-1.5 text-sm text-slate-400 hover:text-white transition-colors"
-                    >
-                        Back
-                    </button>
-                    {isDirty && (
-                        <button
-                            type="button"
-                            onClick={handleSaveAndExit}
-                            disabled={isSaving}
-                            className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-60 transition-colors"
-                        >
-                            {isSaving ? "Saving…" : "Save & Exit"}
-                        </button>
-                    )}
+            {(isDirty || status) && <div className="h-16" aria-hidden />}
+            {/* Explicit save bar: visible only while there are unsaved edits */}
+            {(isDirty || status) && (
+                <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-700 bg-slate-900/95 backdrop-blur" role="region" aria-label="Unsaved changes">
+                    <div className="max-w-7xl mx-auto px-6 py-3 flex items-center gap-4 flex-wrap">
+                        {isDirty ? (
+                            <p className="flex items-center gap-2 text-sm text-amber-200">
+                                <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-400" aria-hidden />
+                                <strong>Unsaved changes</strong>
+                                <span className="text-slate-300">· {changedKeys.length} setting{changedKeys.length !== 1 ? "s" : ""}</span>
+                                {liveArmed && liveChangedKeys.length > 0 && (
+                                    <span className="rounded bg-rose-600/20 border border-rose-500/40 px-2 py-0.5 text-xs font-bold text-rose-200">
+                                        {liveChangedKeys.length} {liveChangedKeys.length === 1 ? "affects" : "affect"} LIVE execution
+                                    </span>
+                                )}
+                            </p>
+                        ) : (
+                            <p className="text-sm text-slate-300" role="status">{status}</p>
+                        )}
+                        <div className="ml-auto flex items-center gap-2">
+                            {isDirty && status && <span className="text-sm text-slate-300" role="status">{status}</span>}
+                            {isDirty && (
+                                <>
+                                    <button type="button" onClick={discardChanges} disabled={isSaving} className="rounded-lg border border-slate-600 px-4 py-2 text-sm text-slate-200 hover:bg-slate-800 disabled:opacity-60">
+                                        Discard
+                                    </button>
+                                    <button type="button" onClick={requestSave} disabled={isSaving} className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-bold text-white hover:bg-blue-500 disabled:opacity-60">
+                                        {isSaving ? "Saving…" : "Save changes"}
+                                    </button>
+                                </>
+                            )}
+                            {!isDirty && status && (
+                                <button type="button" onClick={() => setStatus("")} className="text-xs text-slate-400 hover:text-white" aria-label="Dismiss">Dismiss</button>
+                            )}
+                        </div>
+                    </div>
                 </div>
-            </div>
+            )}
 
             {/* Modals */}
+            <LiveChangeModal
+                open={liveGate !== null}
+                title={liveGate?.kind === "mode" ? "Disarm Alpaca Live" : "Save changes that affect live trading"}
+                description={liveGate?.kind === "mode"
+                    ? "This stops routing signals to your live brokerage account."
+                    : "Alpaca Live is currently ARMED. These settings change how real orders are sized, gated and routed as soon as they are saved."}
+                changes={liveGate?.kind === "save" ? liveChangedKeys.map((k) => k.replace(/_/g, " ")) : undefined}
+                confirmLabel={liveGate?.kind === "mode" ? "Disarm Live" : "Save and apply to Live"}
+                busy={isSaving || isEnablingLive}
+                onCancel={() => setLiveGate(null)}
+                onConfirm={confirmLiveGate}
+            />
             <DirtyModal
                 showDirtyModal={showDirtyModal}
                 isSaving={isSaving}

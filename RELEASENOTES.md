@@ -1,5 +1,11 @@
 # Release Notes
 
+## 🎨 UI redesign 5/5: Admin grouped sections, explicit Save, live-change confirmation (#76)
+
+- **Grouped navigation** — Strategy (Risk Profile & Pipeline) · Models (Model & Provider Routing, now its own section) · Execution (Execution Controls, Execution Rules) · Data & System. Each page shows its real title and description instead of a generic "Configuration" header.
+- **Explicit Save** — the floating "Back / Save & Exit" panel is gone (and the copy that claimed changes "save instantly" was wrong). A bottom bar appears only with unsaved edits: dirty indicator, number of changed settings, **Discard**, **Save changes**; the header also shows "Unsaved changes". Saved/failed status shows in the same bar. Leaving with unsaved edits still triggers the existing prompt.
+- **Live safety** — while Alpaca Live is armed, saving settings that touch real-money execution (risk profile/policy, Alpaca limits, execution rules, tracked symbols, entry/stop/cooldown logic…) requires typing `LIVE` in a modal that names the target account and lists what changes; the bar flags "N affect LIVE execution". Disarming Live (switching to Paper/Off) now requires the same typed confirmation; arming keeps its existing `ACTIVATE ALPACA LIVE TRADING` confirmation. The dirty-leave "Save & leave" path goes through the same gate.
+
 ## 🎨 UI redesign 4/5: Trade List table + detail drawer (#74)
 
 - **Sortable, filterable table** replaces prose cards with five inline buttons: score bar, ticker (NEW / P&D RISK flags), company, sources (first two + count), status, confidence, updated. Status tabs, min-score and free-text search (ticker / company / source).
