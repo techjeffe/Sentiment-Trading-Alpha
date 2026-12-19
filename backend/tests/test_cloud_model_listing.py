@@ -66,3 +66,36 @@ def test_cloud_error_surfaced_with_provider():
         out = config_router._fetch_models_from_backends(cfg)
     assert out["cloud_models"] == []
     assert out["cloud_error"].startswith("openrouter:")
+
+
+# ── Key slot diagnostics (one key per provider) ────────────────────────────────
+from services import secret_store
+
+
+def _fake_slots(slots):
+    return patch.object(secret_store, "_read_secret", side_effect=lambda k: slots.get(k, ""))
+
+
+def test_openrouter_key_in_openai_slot_is_used_and_flagged():
+    with _fake_slots({"openai_api_key": "sk-or-v1-aaaaaaaaaa311"}):
+        assert secret_store.get_cloud_api_key("openrouter") == "sk-or-v1-aaaaaaaaaa311"
+        d = secret_store.get_cloud_key_diagnostics("openrouter")
+    assert "OPENROUTER_API_KEY" in d["warning"]
+    assert "aaaaaaaaaa" not in d["warning"]
+
+
+def test_duplicate_openrouter_keys_warn_and_own_slot_wins():
+    with _fake_slots({"openai_api_key": "sk-or-v1-new311", "openrouter_api_key": "sk-or-v1-old3eb"}):
+        assert secret_store.get_cloud_api_key("openrouter") == "sk-or-v1-old3eb"
+        d = secret_store.get_cloud_key_diagnostics("openrouter")
+    assert "311" in d["warning"] and "3eb" in d["warning"]
+
+
+def test_openai_provider_never_borrows_other_slots():
+    with _fake_slots({"openrouter_api_key": "sk-or-v1-x"}):
+        assert secret_store.get_cloud_api_key("openai") == ""
+
+
+def test_clean_single_key_has_no_warning():
+    with _fake_slots({"openrouter_api_key": "sk-or-v1-good"}):
+        assert secret_store.get_cloud_key_diagnostics("openrouter")["warning"] == ""

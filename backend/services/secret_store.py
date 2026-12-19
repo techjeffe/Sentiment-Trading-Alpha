@@ -70,6 +70,17 @@ def _mask_secret(value: Optional[str], *, keep: int = 3) -> str:
     return "***" + raw[-keep:]
 
 
+# Well-known key prefixes, used only to catch a key pasted into the wrong slot.
+_PROVIDER_KEY_PREFIX: Dict[str, str] = {"openrouter": "sk-or-", "anthropic": "sk-ant-"}
+_PROVIDER_ENV_VAR: Dict[str, str] = {
+    "openai": "OPENAI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
+    "google": "GOOGLE_API_KEY",
+    "custom": "CUSTOM_API_KEY",
+}
+
+
 def _read_secret(key: str) -> str:
     """Read a secret from keyring, falling back to environment variable."""
     # Try keyring first (non-Docker / local development)
@@ -287,24 +298,79 @@ def get_alpaca_credentials() -> Dict[str, str]:
 # ── Cloud LLM API keys (per-provider) ──────────────────────────────────
 
 
-def get_cloud_api_key(provider: str) -> str:
-    """Return the raw API key for a cloud provider from the OS keychain.
+def _foreign_slot_key(provider: str) -> str:
+    """A key for ``provider`` that was put in the OpenAI slot (what older .env.example said to do).
 
-    Falls back to the legacy single-slot openai_api_key for the "openai" provider.
+    Only returned when the key's prefix unambiguously identifies ``provider``.
+    """
+    prefix = _PROVIDER_KEY_PREFIX.get(provider)
+    if not prefix:
+        return ""
+    legacy = _read_secret(OPENAI_API_KEY_KEY)
+    return legacy if legacy.startswith(prefix) else ""
+
+
+def get_cloud_api_key(provider: str) -> str:
+    """Return the raw API key for a cloud provider (keychain, then environment).
+
+    If the provider's own slot is empty but the legacy OpenAI slot holds a key whose
+    prefix identifies this provider (e.g. an ``sk-or-`` key in OPENAI_API_KEY for
+    OpenRouter), that key is used so older setups keep working.
     Returns empty string if no key is stored.
     """
-    key_name = _resolve_cloud_key_name(provider)
-    return _read_secret(key_name)
+    p = str(provider or "").strip().lower()
+    own = _read_secret(_resolve_cloud_key_name(p))
+    if own or p == "openai":
+        return own
+    return _foreign_slot_key(p)
+
+
+def get_cloud_key_diagnostics(provider: str) -> Dict[str, str]:
+    """Explain where the active key for ``provider`` comes from and flag likely mix-ups.
+
+    Never includes key material beyond the last 3 characters.
+    """
+    p = str(provider or "").strip().lower()
+    env_var = _PROVIDER_ENV_VAR.get(p, "OPENAI_API_KEY")
+    own = _read_secret(_resolve_cloud_key_name(p))
+    prefix = _PROVIDER_KEY_PREFIX.get(p, "")
+    source, warning = "", ""
+
+    if own:
+        source = f"{env_var} / OS keychain"
+        if prefix and not own.startswith(prefix):
+            warning = f"The {p} key doesn't look like a {p} key (expected it to start with {prefix})."
+        foreign = _foreign_slot_key(p)
+        if foreign and foreign != own:
+            warning = (
+                f"A different {p}-style key (ending {foreign[-3:]}) is also set in OPENAI_API_KEY. "
+                f"The app uses {env_var} (ending {own[-3:]}). Keep one: put the key you want in {env_var} "
+                f"and remove the other."
+            )
+    else:
+        foreign = _foreign_slot_key(p)
+        if foreign:
+            source = "OPENAI_API_KEY (matched by key prefix)"
+            warning = f"Your {p} key is in OPENAI_API_KEY. It works, but belongs in {env_var}."
+    if p == "openai":
+        legacy = own
+        for other, pre in _PROVIDER_KEY_PREFIX.items():
+            if legacy.startswith(pre):
+                warning = f"OPENAI_API_KEY holds a {other} key. Move it to {_PROVIDER_ENV_VAR[other]}."
+    return {"source": source, "warning": warning}
 
 
 def get_cloud_secret_status(provider: str) -> Dict[str, Any]:
     """Return masked status of a cloud provider's API key."""
     try:
         api_key = get_cloud_api_key(provider)
+        diag = get_cloud_key_diagnostics(provider)
         return {
             "available": True,
             "configured": bool(api_key),
             "api_key_masked": _mask_secret(api_key),
+            "source": diag["source"],
+            "warning": diag["warning"],
             "error": "",
         }
     except Exception as exc:
@@ -312,6 +378,8 @@ def get_cloud_secret_status(provider: str) -> Dict[str, Any]:
             "available": False,
             "configured": False,
             "api_key_masked": "",
+            "source": "",
+            "warning": "",
             "error": str(exc),
         }
 

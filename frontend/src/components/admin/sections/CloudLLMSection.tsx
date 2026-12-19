@@ -7,6 +7,10 @@ type CloudLLMSecretsStatus = {
     available: boolean;
     configured: boolean;
     api_key_masked: string;
+    /** Where the active key comes from (env var / keychain) — never the key itself. */
+    source?: string;
+    /** Set when the key looks misplaced (wrong slot, wrong provider, duplicate). */
+    warning?: string;
     error: string;
 };
 
@@ -579,6 +583,14 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                             <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${cloudState.dot}`} />
                             <p className="text-slate-400">{cloudState.text}</p>
                         </div>
+                        {secrets.configured && secrets.source && (
+                            <p className="text-slate-500 pl-4">
+                                Key in use: <span className="font-mono text-slate-400">{secrets.api_key_masked}</span> from {secrets.source}
+                            </p>
+                        )}
+                        {secrets.warning && (
+                            <p className="pl-4 text-amber-300">⚠ {secrets.warning}</p>
+                        )}
                         {runsLocal && secrets.configured && (
                             <p className="text-slate-500 pl-4">
                                 Cloud models are available to pick per stage in <strong className="text-slate-300">Model Orchestration</strong>, but nothing uses the cloud until you select one there or switch the backend to cloud.
@@ -825,7 +837,13 @@ export function CloudLLMSection({ config, setConfig, isAdvancedMode }: CloudLLMS
                                             }),
                                         });
                                         const data = await res.json();
-                                        if (data.reachable) {
+                                        if (data.reachable && data.inference_tested === false && data.inference_error) {
+                                            // Model listing can be public (e.g. OpenRouter) — a real inference call is the truth.
+                                            setTestResult({
+                                                ok: false,
+                                                message: `Reachable, but the API key was rejected for inference: ${data.inference_error}`,
+                                            });
+                                        } else if (data.reachable) {
                                             const modelCount = data.available_models?.length ?? 0;
                                             setTestResult({
                                                 ok: true,
