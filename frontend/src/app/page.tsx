@@ -44,6 +44,7 @@ import ArticleCard from "@/components/Dashboard/ArticleCard";
 import SignalHero from "@/components/Dashboard/SignalHero";
 import AnalysisStatusCard from "@/components/Dashboard/AnalysisStatusCard";
 import PullHistoryCard from "@/components/Dashboard/PullHistoryCard";
+import LastRunStrip from "@/components/Dashboard/LastRunStrip";
 import ModelComparePanel from "@/components/Dashboard/ModelComparePanel";
 import DebugPanel from "@/components/Dashboard/DebugPanel";
 import TradeExecutionModal from "@/components/Dashboard/TradeExecutionModal";
@@ -85,6 +86,8 @@ function saveRecentTimingSamples(samples: number[]) {
 
 // ─── Main Page ──────────────────────────────
 
+const PRICES_CACHE_KEY = "sta.dashboard.prices.v1";
+
 export default function Home() {
     const { setTimeZone } = useTimezone();
     const [result, setResult] = useState<AnalysisResult | null>(null);
@@ -96,6 +99,9 @@ export default function Home() {
     const [feed, setFeed] = useState<FeedItem[]>([]);
     const [expandedIdxs, setExpandedIdxs] = useState<Set<number>>(new Set());
     const [prices, setPrices] = useState<Prices | null>(null);
+    const [pricesAreCached, setPricesAreCached] = useState(false);
+    const priceRequestRef = useRef(0);
+    const [loadingSnapshotId, setLoadingSnapshotId] = useState<string | null>(null);
     const [analysisStartedAt, setAnalysisStartedAt] = useState<number | null>(null);
     const [streamStartedAt, setStreamStartedAt] = useState<number | null>(null);
     const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -359,6 +365,20 @@ export default function Home() {
         }
     }, [fetchSnapshotDetail]);
 
+    const handleSelectSnapshot = useCallback(async (requestId: string) => {
+        setLoadingSnapshotId(requestId);
+        try {
+            const restored = await fetchSnapshotDetail(requestId);
+            setResult(restored);
+            setActiveTab("signal");
+            if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "Failed to load saved run");
+        } finally {
+            setLoadingSnapshotId(null);
+        }
+    }, [fetchSnapshotDetail]);
+
     const handleCloseTrade = useCallback(async (tradeId: number, closedPrice: number, notes: string) => {
         await fetch(`/api/trades/${tradeId}/close`, {
             method: "POST",
@@ -482,10 +502,30 @@ export default function Home() {
     const fetchPrices = useCallback(async () => {
         try {
             const query = pricePanelSymbols.length > 0 ? `?symbols=${encodeURIComponent(pricePanelSymbols.join(","))}` : "";
+            // Config loads after first render, so the symbol set changes; a slow response for the
+            // old set must not overwrite the newer one (it left the strip with only the overlap).
+            const ticket = ++priceRequestRef.current;
             const r = await fetch(`/api/prices${query}`);
-            if (r.ok) setPrices(await r.json());
+            if (r.ok) {
+                const fresh = await r.json();
+                if (ticket !== priceRequestRef.current) return;
+                setPrices(fresh);
+                setPricesAreCached(false);
+                try { localStorage.setItem(PRICES_CACHE_KEY, JSON.stringify({ at: Date.now(), prices: fresh })); } catch { }
+            }
         } catch { }
     }, [pricePanelSymbols]);
+
+    // First paint: show the last quotes we saw (labelled "cached") until the live fetch lands.
+    useEffect(() => {
+        try {
+            const raw = localStorage.getItem(PRICES_CACHE_KEY);
+            if (!raw) return;
+            const { prices: cachedPrices } = JSON.parse(raw);
+            if (cachedPrices) setPrices((cur) => cur ?? cachedPrices);
+            setPricesAreCached(true);
+        } catch { }
+    }, []);
 
     useEffect(() => {
         fetchPrices();
@@ -574,7 +614,7 @@ export default function Home() {
         || errorLower.includes("is ollama running")
         || errorLower.includes("ollama endpoint not found");
     const isCloudError = isCloudBackend && (errorLower.includes("openai") || errorLower.includes("api key") || errorLower.includes("401") || errorLower.includes("authentication"));
-    const activeModelLabel = ollamaStatus?.active_model || ollamaStatus?.configured_model || "No model detected";
+    const activeModelLabel = ollamaStatus?.active_model || ollamaStatus?.configured_model || "not set";
     const configuredPipelineModel = config.reasoning_model?.trim() || config.extraction_model?.trim() || "";
     const missingModelMatch = errorText.match(/model not found:\s*`?([^`\s]+)`?/i);
     const missingModelName = missingModelMatch?.[1]?.trim() || "";
@@ -723,25 +763,34 @@ export default function Home() {
                         const q = prices[symbol];
                         const up = q.change_pct >= 0;
                         return (
-                            <div key={symbol} className="shrink-0 rounded-xl border border-slate-700/50 bg-slate-800/50 px-3 py-2 min-w-[7.5rem]" title={q.is_stale ? "cached quote" : q.session || ""}>
+                            <div key={symbol} className="shrink-0 rounded-xl border border-slate-700/50 bg-slate-800/50 px-3 py-2 min-w-[7.5rem]" title={q.is_stale || pricesAreCached ? "cached quote" : q.session || ""}>
                                 <div className="flex items-center justify-between gap-3">
                                     <span className="text-xs font-bold text-slate-200">{symbol}</span>
                                     <span className={`text-xs font-mono ${up ? "text-emerald-400" : "text-red-400"}`}>{up ? "+" : ""}{q.change_pct.toFixed(2)}%</span>
                                 </div>
-                                <div className="text-sm font-bold font-mono">{q.price.toFixed(2)}{q.is_stale && <span className="text-xs text-slate-400 ml-1">cached</span>}</div>
+                                <div className="text-sm font-bold font-mono">{q.price.toFixed(2)}{(q.is_stale || pricesAreCached) && <span className="text-xs text-slate-400 ml-1">cached</span>}</div>
                             </div>
                         );
                     })
                 ) : (
-                    <p className="text-xs text-slate-500 italic">Loading prices…</p>
+                    Array.from({ length: 6 }).map((_, i) => (
+                        <div key={i} className="shrink-0 rounded-xl border border-slate-800 bg-slate-800/30 px-3 py-2 min-w-[7.5rem] animate-pulse" aria-hidden>
+                            <div className="h-3 w-12 rounded bg-slate-700/60 mb-2" />
+                            <div className="h-4 w-16 rounded bg-slate-700/60" />
+                        </div>
+                    ))
                 )}
             </div>
 
-            {result && (
-                <p className="text-xs text-slate-400 -mt-3">
-                    Last run: {result.posts_scraped} articles · {result.symbols_analyzed?.join(", ")} · {(result.processing_time_ms / 1000).toFixed(1)}s
-                </p>
-            )}
+            {result && (() => {
+                const idx = analysisSnapshots.findIndex((snap) => snap.request_id === result.request_id);
+                const sorted = [...analysisSnapshots].sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+                const si = sorted.findIndex((snap) => snap.request_id === result.request_id);
+                const snap = idx >= 0 ? sorted[si] : null;
+                const older = si >= 0 && si < sorted.length - 1 ? sorted[si + 1] : null;
+                const fresh = !!snap?.timestamp && Date.now() - new Date(snap.timestamp).getTime() < 5 * 60_000;
+                return <LastRunStrip snapshot={snap} olderSnapshot={older} articles={result.posts_scraped} isLive={fresh} />;
+            })()}
 
             <div className="space-y-5">
                         {/* Error Banner */}
@@ -812,7 +861,7 @@ export default function Home() {
 
                             {activeTab === "history" && (
                                 <motion.div ref={historySectionRef} key="tab-history" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-                                    <PullHistoryCard snapshots={analysisSnapshots} currentRequestId={result?.request_id} />
+                                    <PullHistoryCard snapshots={analysisSnapshots} currentRequestId={result?.request_id} onSelect={handleSelectSnapshot} loadingId={loadingSnapshotId} />
                                 </motion.div>
                             )}
                             {activeTab === "compare" && (
@@ -841,20 +890,32 @@ export default function Home() {
                             )}
                         </AnimatePresence>
 
-                        {/* Idle state */}
-                        {!result && !isAnalyzing && feed.length === 0 && !error && (
+                        {/* Hydrating from last saved run */}
+                        {!result && !isAnalyzing && restoringLastResult && (
+                            <GlassCard className="animate-pulse space-y-4" >
+                                <div className="h-3 w-40 mx-auto rounded bg-slate-700/60" />
+                                <div className="h-12 w-48 mx-auto rounded bg-slate-700/60" />
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                                    {Array.from({ length: 4 }).map((_, i) => <div key={i} className="h-24 rounded-xl bg-slate-800/60" />)}
+                                </div>
+                            </GlassCard>
+                        )}
+
+                        {/* Idle state: nothing saved yet */}
+                        {!result && !isAnalyzing && !restoringLastResult && feed.length === 0 && !error && (
                             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
                                 <GlassCard className="text-center py-8">
-                                    <p className="text-slate-400 text-xs uppercase tracking-widest mb-2">Ready</p>
+                                    <p className="label-caps mb-2">No saved runs yet</p>
                                     <h2 className="text-2xl font-black mb-2 bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-emerald-400">
                                         Geopolitical Sentiment → Trade Signal
                                     </h2>
-                                    <p className="text-slate-400 text-sm max-w-md mx-auto">
-                                        Fetches live headlines, runs local Ollama sentiment analysis with {activeModelLabel},
-                                        generates BUY/SELL signals for {trackedSymbols.join(", ")} and tracks live paper P&L over time.
+                                    <p className="text-slate-300 text-sm max-w-lg mx-auto">
+                                        Fetches live headlines, scores sentiment with your configured model, and produces BUY / SELL / HOLD
+                                        signals for {trackedSymbols.join(", ")}.
                                     </p>
-                                    <p className="text-slate-500 text-xs mt-4">
-                                        {config.auto_run_enabled ? `Auto-runs in ${mm}:${ss.toString().padStart(2, "0")}` : "Auto-run disabled in admin settings"}
+                                    <div className="mt-5 flex justify-center">{analyzeButton}</div>
+                                    <p className="text-slate-400 text-xs mt-4">
+                                        {config.auto_run_enabled ? `Auto-runs in ${mm}:${ss.toString().padStart(2, "0")}` : "Auto-run is off — enable it in Admin."}
                                     </p>
                                 </GlassCard>
                             </motion.div>
