@@ -69,9 +69,12 @@ def _fetch_models_from_backends(config, override_base_url: Optional[str] = None,
     # Determine the inference backend
     backend = str(getattr(config, "inference_backend", "ollama") or "ollama").strip().lower()
 
-    # 1. Local models - depends on the backend type
-    if backend == "ollama":
-        # Ollama backend: use Ollama API
+    # 1. Local models - depends on the backend type. Ollama is also the default
+    # local source when the saved backend is cloud ("openai"): the Admin model
+    # pickers must list local models in hybrid setups and while the user is
+    # looking at Local before saving (otherwise they get "no Ollama models").
+    if backend not in ("omlx", "vllm"):
+        # Ollama: use Ollama API
         try:
             ollama_db_url = str(getattr(config, "ollama_url", "") or "").strip()
             ollama_url_param = ollama_db_url if ollama_db_url else None
@@ -87,8 +90,8 @@ def _fetch_models_from_backends(config, override_base_url: Optional[str] = None,
                 base_url = override_base_url
             # omlx typically doesn't require a real API key
             api_key = get_openai_api_key() or "dummy"
-            status = get_openai_status(api_key=api_key, base_url=base_url, timeout=5)
-            result["local_models"] = status.get("available_models") or []
+            # List-only: a status probe would send a billable chat request.
+            result["local_models"] = list_openai_models(api_key=api_key, base_url=base_url, timeout=5).get("models") or []
         except Exception:
             result["local_models"] = []
     elif backend == "vllm":
@@ -98,8 +101,8 @@ def _fetch_models_from_backends(config, override_base_url: Optional[str] = None,
             if override_base_url:
                 base_url = override_base_url
             api_key = get_openai_api_key() or "dummy"
-            status = get_openai_status(api_key=api_key, base_url=base_url, timeout=5)
-            result["local_models"] = status.get("available_models") or []
+            # List-only: a status probe would send a billable chat request.
+            result["local_models"] = list_openai_models(api_key=api_key, base_url=base_url, timeout=5).get("models") or []
         except Exception:
             result["local_models"] = []
 
@@ -566,7 +569,7 @@ async def test_openai_connection(
         raise HTTPException(status_code=400, detail="No API key configured. Save an API key in the admin UI or set OPENAI_API_KEY.")
 
     try:
-        result = get_openai_status(api_key=api_key, base_url=base_url, timeout=timeout)
+        result = get_openai_status(api_key=api_key, base_url=base_url, timeout=timeout, model=str(payload.get("model") or getattr(config, "openai_model", "") or ""))
         return result
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

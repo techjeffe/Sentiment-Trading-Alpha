@@ -705,27 +705,43 @@ def _maybe_import_legacy_app_config(db: Session) -> AppConfig | None:
     return config
 
 
+def _env_seeds(current: object, default: str) -> bool:
+    """True while a setting is still blank or at its shipped default.
+
+    Environment variables SEED these settings; they must not overwrite a value
+    the user saved in the Admin UI (this function runs on every config read, so
+    an unconditional override made UI changes revert immediately).
+    """
+    cur = str(current or "").strip().rstrip("/")
+    return not cur or cur == str(default).strip().rstrip("/")
+
+
 def _apply_env_overrides(config: AppConfig, db: Session) -> bool:
-    """Apply environment variable overrides to config (Docker-friendly)."""
+    """Seed config from environment variables (Docker-friendly).
+
+    An env var only applies while the matching setting is blank or still at its
+    shipped default; a value chosen in the Admin UI always wins.
+    """
     changed = False
-    
-    
+
     # INFERENCE_BACKEND: "ollama" | "vllm" | "openai" | "omlx"
     env_backend = os.getenv("INFERENCE_BACKEND", "").strip().lower()
     if env_backend and env_backend in VALID_INFERENCE_BACKENDS:
-        if getattr(config, "inference_backend", "") != env_backend:
+        if getattr(config, "inference_backend", "") != env_backend and _env_seeds(
+            getattr(config, "inference_backend", ""), "ollama"
+        ):
             config.inference_backend = env_backend
             changed = True
-    
+
     # OPENAI_API_KEY (already handled by secret_store fallback, but ensure backend is set)
     if env_backend == "openai" and os.getenv("OPENAI_API_KEY"):
-        if getattr(config, "cloud_provider", "") != "openai":
+        if getattr(config, "cloud_provider", "") != "openai" and not str(getattr(config, "cloud_provider", "") or "").strip():
             config.cloud_provider = "openai"
             changed = True
-    
+
     # OPENAI_BASE_URL
     env_openai_url = os.getenv("OPENAI_BASE_URL", "").strip()
-    if env_openai_url:
+    if env_openai_url and _env_seeds(getattr(config, "openai_base_url", ""), DEFAULT_OPENAI_BASE_URL):
         from services.openai_client import _validate_base_url as _validate_openai_url
         try:
             normalized = _validate_openai_url(env_openai_url)
@@ -734,17 +750,17 @@ def _apply_env_overrides(config: AppConfig, db: Session) -> bool:
                 changed = True
         except ValueError:
             pass
-    
+
     # OPENAI_MODEL
     env_openai_model = os.getenv("OPENAI_MODEL", "").strip()
-    if env_openai_model:
+    if env_openai_model and _env_seeds(getattr(config, "openai_model", ""), DEFAULT_OPENAI_MODEL):
         if getattr(config, "openai_model", "") != env_openai_model:
             config.openai_model = env_openai_model
             changed = True
-    
+
     # OLLAMA_URL (for Docker pointing to host)
     env_ollama_url = os.getenv("OLLAMA_URL", "").strip()
-    if env_ollama_url:
+    if env_ollama_url and _env_seeds(getattr(config, "ollama_url", ""), "http://localhost:11434/api/generate"):
         # Convert OLLAMA_URL to full API endpoint if needed
         if not env_ollama_url.endswith("/api/generate"):
             full_url = env_ollama_url.rstrip("/") + "/api/generate"
@@ -753,7 +769,7 @@ def _apply_env_overrides(config: AppConfig, db: Session) -> bool:
         if getattr(config, "ollama_url", "") != full_url:
             config.ollama_url = full_url
             changed = True
-    
+
     if changed:
         db.add(config)
         db.commit()
