@@ -1,5 +1,10 @@
 # Release Notes
 
+## 🛠 Manual Close now releases shares held by open orders (#89)
+
+- Closing a position could fail with Alpaca `403 insufficient qty available … held_for_orders` when an open stop/bracket leg reserved all the shares (seen on SGI). Manual **Close** now handles exactly that error: it cancels the symbol's open orders, waits for the cancels, and retries once. Any other error is reported as before, with nothing cancelled.
+- If the retry still fails, the error says how many orders were cancelled and that the position may now be unprotected. The cancelled order IDs are stored on the logged close order. Automatic dispatch is unchanged.
+
 ## 🧭 Discovery page folded into Trade List (#85)
 
 - **Removed `/discovery`** and its nav entry; `/discovery` now redirects to `/trade-list`. Trade List's **Discover new** already ran the same scan and auto-adds results.

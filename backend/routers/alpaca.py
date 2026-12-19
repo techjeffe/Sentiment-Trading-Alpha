@@ -201,7 +201,7 @@ async def close_alpaca_position(
         raise HTTPException(status_code=400, detail=f"Alpaca API keys not configured{slot}")
     sym = symbol.upper()
     try:
-        result = broker.close_position(sym)
+        result = broker.close_position_releasing_orders(sym)
     except Exception as exc:
         detail = str(exc)
         resp = getattr(exc, "response", None)
@@ -220,7 +220,7 @@ async def close_alpaca_position(
             _record_alpaca_order(
                 db, None, str(result.get("side") or "sell"), sym, None,
                 _to_float(result.get("qty")), result, broker.mode,
-                raw_context={"source": "manual_close"},
+                raw_context={"source": "manual_close", "released_order_ids": result.get("released_order_ids", [])},
             )
             return {"ok": True, "pending": result.get("status") not in {"filled"}, "result": result}
     return {"ok": True, "pending": False, "result": result}
