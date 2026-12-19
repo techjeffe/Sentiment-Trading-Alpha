@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useEffect, useRef } from "react";
-import { Activity, TrendingUp, FileText, Heart, Settings, BarChart3, Menu, X, Search, List, ChevronDown, Clock } from "lucide-react";
+import { Activity, TrendingUp, FileText, Heart, Settings, BarChart3, Menu, X, List, ChevronDown, Clock } from "lucide-react";
 import { useAnalysis } from "@/lib/context/AnalysisContext";
 
 type NavItem = {
@@ -26,7 +26,6 @@ const primaryItems: NavItem[] = [
 const secondaryItems: NavItem[] = [
   { href: "/alpha", label: "Alpha Analytics", icon: <BarChart3 size={16} />, desc: "How well past signals actually performed" },
   { href: "/news", label: "News & Filings", icon: <FileText size={16} />, desc: "The headlines and filings feeding the model" },
-  { href: "/discovery", label: "Discovery", icon: <Search size={16} />, desc: "Find new tickers worth adding to the watchlist" },
   { href: "/health", label: "Health", icon: <Heart size={16} />, desc: "Is every service, feed and model working?" },
 ];
 

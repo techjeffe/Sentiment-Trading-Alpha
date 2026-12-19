@@ -40,6 +40,13 @@ interface TradeListSummary {
   }>;
 }
 
+function scoreLabel(score: number): string {
+  if (score >= 70) return "Strong signal";
+  if (score >= 50) return "Moderate signal";
+  if (score >= 30) return "Weak signal";
+  return "Noise";
+}
+
 export default function TradeListPage() {
   const [opportunities, setOpportunities] = useState<TradingOpportunity[]>([]);
   const [summary, setSummary] = useState<TradeListSummary | null>(null);
@@ -49,6 +56,10 @@ export default function TradeListPage() {
   const [minScore, setMinScore] = useState(0);
   const [newCount, setNewCount] = useState(0);
   const [discovering, setDiscovering] = useState(false);
+  const [scanOptionsOpen, setScanOptionsOpen] = useState(false);
+  const [scanMinScore, setScanMinScore] = useState(30);
+  const [scanMaxResults, setScanMaxResults] = useState(20);
+  const [lastScan, setLastScan] = useState<{ articles: number; tickers: number; found: number; secs: number | null } | null>(null);
   const [sourceModalOpp, setSourceModalOpp] = useState<TradingOpportunity | null>(null);
   const [analyzingId, setAnalyzingId] = useState<number | null>(null);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
@@ -151,11 +162,17 @@ export default function TradeListPage() {
     try {
       // Note trailing slash: the route is /api/v1/discover/ ; hitting it
       // without the slash relies on a 307 redirect that some clients drop.
-      const response = await fetch('/api/v1/discover/?auto_add=true');
+      const response = await fetch(`/api/v1/discover/?auto_add=true&min_score=${scanMinScore}&max_results=${scanMaxResults}`);
       if (!response.ok) {
         throw new Error(`Discovery API error: ${response.status}`);
       }
       const data = await response.json();
+      setLastScan({
+        articles: data.total_articles_processed ?? 0,
+        tickers: data.tickers_discovered ?? 0,
+        found: data.opportunities_found ?? 0,
+        secs: typeof data.execution_time_seconds === "number" ? data.execution_time_seconds : null,
+      });
       // Refresh the list so newly auto-added opportunities appear immediately.
       await fetchTradeList();
       setToast({ kind: "ok", msg: `Discovery complete: ${data.opportunities_found} opportunities found` });
@@ -290,6 +307,32 @@ export default function TradeListPage() {
           >
             {analyzingAll ? "Starting…" : "Analyze all"}
           </button>
+          <div className="relative">
+            <button
+              onClick={() => setScanOptionsOpen((o) => !o)}
+              aria-expanded={scanOptionsOpen}
+              className="border border-slate-600 hover:bg-slate-800 text-slate-100 px-3 py-2 rounded-lg text-sm font-medium transition-colors"
+              title="Scan options"
+            >
+              Scan options
+            </button>
+            {scanOptionsOpen && (
+              <div className="absolute right-0 top-full mt-2 z-30 w-60 rounded-lg border border-slate-700 bg-slate-900 p-3 shadow-xl space-y-3">
+                <label className="flex flex-col text-xs text-slate-400 gap-1">
+                  Min score to keep
+                  <input type="number" min={0} max={100} value={scanMinScore}
+                    onChange={(e) => setScanMinScore(Number(e.target.value))}
+                    className="bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none" />
+                </label>
+                <label className="flex flex-col text-xs text-slate-400 gap-1">
+                  Max results
+                  <input type="number" min={1} max={100} value={scanMaxResults}
+                    onChange={(e) => setScanMaxResults(Number(e.target.value))}
+                    className="bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none" />
+                </label>
+              </div>
+            )}
+          </div>
           <button
             onClick={runDiscovery}
             disabled={discovering}
@@ -301,6 +344,17 @@ export default function TradeListPage() {
         </>
       }
     >
+      {lastScan && (
+        <div className="card-secondary flex flex-wrap items-center gap-x-8 gap-y-2 text-sm">
+          <span className="label-caps">Last scan</span>
+          <span className="text-slate-300"><strong className="text-white num">{lastScan.articles}</strong> articles processed</span>
+          <span className="text-slate-300"><strong className="text-blue-300 num">{lastScan.tickers}</strong> tickers discovered</span>
+          <span className="text-slate-300"><strong className="text-green-300 num">{lastScan.found}</strong> opportunities (score ≥ {scanMinScore})</span>
+          {lastScan.secs != null && <span className="text-slate-400 num">{lastScan.secs.toFixed(1)}s</span>}
+          <button onClick={() => setLastScan(null)} className="ml-auto text-slate-400 hover:text-white" aria-label="Dismiss scan summary"><X size={14} /></button>
+        </div>
+      )}
+
       {/* Collapsible orientation for new users */}
       <details className="card-secondary text-sm text-slate-300" open={false}>
         <summary className="cursor-pointer font-medium text-slate-100">What is the Trade List?</summary>
@@ -476,7 +530,7 @@ export default function TradeListPage() {
 
             <div className="px-5 py-4 space-y-5 flex-1">
               <div className="grid grid-cols-3 gap-3">
-                <div className="card-secondary !p-3"><p className="label-caps">Score</p><p className="text-xl font-black text-white num">{sel.score}<span className="text-sm text-slate-400">/100</span></p></div>
+                <div className="card-secondary !p-3"><p className="label-caps">Score</p><p className="text-xl font-black text-white num">{sel.score}<span className="text-sm text-slate-400">/100</span></p><p className="text-xs text-slate-400">{scoreLabel(sel.score)}</p></div>
                 <div className="card-secondary !p-3"><p className="label-caps">Confidence</p><p className="text-xl font-black text-white num">{selParsed.confidencePct != null ? `${Math.round(selParsed.confidencePct)}%` : "—"}</p></div>
                 <div className="card-secondary !p-3"><p className="label-caps">Signal</p><p className="text-xl font-black text-white">{selParsed.signal ?? "—"}</p></div>
               </div>

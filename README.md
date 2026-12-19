@@ -270,11 +270,10 @@ Sentiment Trading Alpha now **automatically discovers trading opportunities** fr
 - **Fast Performance** — Full pipeline runs in 0.2 seconds
 
 ### How to Use:
-1. Visit the **Discovery Page** at [http://localhost:3000/discovery](http://localhost:3000/discovery)
-2. Click "🔍 Discover Opportunities" to scan your news database
-3. Review the ranked list of opportunities with scores and reasoning
-4. Click "📝 Add to Trade List" to save interesting opportunities
-5. Visit the **Trade List** page to manage your watchlist
+1. Open the **Trade List** page at [http://localhost:3000/trade-list](http://localhost:3000/trade-list)
+2. Click **Discover new** to scan your news database (use **Scan options** to set the minimum score and max results). Qualifying opportunities are added automatically and a "Last scan" summary shows articles processed, tickers discovered and opportunities found.
+3. Select any row to see its score, rationale, risk flags and sources
+4. Re-analyze, start trading, mark closed or remove from the drawer. Items not touched for 7 days (`data_retention.trade_list_days`) expire from the watchlist.
 
 ---
 
