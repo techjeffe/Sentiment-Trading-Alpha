@@ -1,5 +1,11 @@
 # Release Notes
 
+## 🎯 Per-symbol entry thresholds, short-side gate, and auto-calibration (#114)
+
+- **Per-symbol entry thresholds** (`entry_thresholds.by_symbol` in `logic_config.json`): chronic negative-edge symbols now need a stronger score before a NEW entry — seeded from realized P&L: SPCX/AVGO/NET 0.50, ORCL/NVDA/QQQ 0.45 (global gate stays 0.42). Regime-adaptation volatility scaling still applies on top.
+- **Asymmetric short gate** (`entry_thresholds.short_multiplier = 1.1`): SHORT entries must clear 0.462 instead of 0.42 — shorts were net-negative in paper trading and flagged in 6 of 9 weekly feedback reports.
+- **Weekly auto-calibration** (`entry_thresholds.by_symbol_auto`): the Friday 4pm CT feedback job now recomputes `by_symbol` from trailing 90-day closed paper trades — negative-edge symbols (≥20 trades, PF < 1) step up by 0.05 (cap 0.65), strong symbols (PF ≥ 1.25) step back toward the global gate, middle band keeps the current value. Takes effect in a running server without restart and persists across rebuilds. Merge-preserving: symbols with no fresh evidence keep their seeds.
+- **SHORT score blend fixed**: the sentiment-service SHORT fallback now uses the engine's documented 40% bluster / 60% policy blend instead of `max(|bluster|, policy)`.
 ## 🕒 Fix: Orders tab times were shifted by the UTC offset (#91)
 
 - The backend sends UTC timestamps with no zone suffix, which the browser read as local time (an order placed Fri 8:53 PM CST showed as Sat 2:53 AM). Order times are now interpreted as UTC and shown in your local time zone.
