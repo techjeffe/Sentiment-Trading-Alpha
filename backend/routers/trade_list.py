@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from datetime import datetime, timedelta, timezone
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -505,6 +506,75 @@ async def analyze_opportunity(opportunity_id: int):
         db.close()
 
 
+def _scoring_cfg() -> dict:
+    """logic_config.json trade_list_scoring section (never hardcode thresholds)."""
+    from config.logic_loader import get_logic_config
+    return get_logic_config().get("trade_list_scoring") or {}
+
+
+def _age_hours(value, now: datetime) -> Optional[float]:
+    """Hours between `value` (datetime or YYYY-MM-DD string) and now; None if unknown."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.strip()[:19])
+        except ValueError:
+            return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return max(0.0, (now - value).total_seconds() / 3600.0)
+
+
+def _is_stale(age_hours: Optional[float], max_age_days) -> bool:
+    """Unknown age is not punished; a non-positive window disables the check."""
+    try:
+        limit = float(max_age_days)
+    except (TypeError, ValueError):
+        return False
+    return age_hours is not None and limit > 0 and age_hours > limit * 24.0
+
+
+def apply_analysis_gate(
+    score: int,
+    *,
+    exposure_type: Optional[str],
+    signal_type: Optional[str],
+    confidence: Optional[float],
+    cfg: Optional[dict] = None,
+) -> tuple:
+    """Cap/scale an evidence rating by the verdict of the analysis that just ran.
+
+    The evidence composite only counts what exists (articles, filings, insider
+    buys); it cannot tell that the analysis found the items stale, unrelated, or
+    low-confidence. Returns (gated_score, [reasons]).
+    """
+    gate = ((cfg if cfg is not None else _scoring_cfg()).get("analysis_gate") or {})
+    if not gate.get("enabled", True):
+        return int(score), []
+    gated = float(score)
+    reasons: list = []
+    exposure = str(exposure_type or "").upper()
+    signal = str(signal_type or "").upper()
+    if exposure == "UNRELATED":
+        cap = float(gate.get("unrelated_cap", 20))
+        if gated > cap:
+            gated = cap
+            reasons.append(f"UNRELATED exposure -> cap {cap:g}")
+    elif signal == "HOLD":
+        cap = float(gate.get("hold_cap", 40))
+        if gated > cap:
+            gated = cap
+            reasons.append(f"HOLD verdict -> cap {cap:g}")
+    if confidence is not None:
+        thr = float(gate.get("low_confidence_threshold", 0.35))
+        if float(confidence) < thr:
+            mult = float(gate.get("low_confidence_multiplier", 0.5))
+            gated *= mult
+            reasons.append(f"confidence {float(confidence):.0%} < {thr:.0%} -> x{mult:g}")
+    return max(0, min(100, round(gated))), reasons
+
+
 def _rebuild_composite_score(db, symbol: str, max_articles: int = 100) -> Optional[int]:
     """Rebuild a 0-100 evidence-composite rating for one symbol.
 
@@ -521,6 +591,11 @@ def _rebuild_composite_score(db, symbol: str, max_articles: int = 100) -> Option
     collectors or storage in this system, so they cannot be reconstructed
     here — they are the known gap documented in the docstring.
 
+    Evidence older than logic_config.json trade_list_scoring.evidence_max_age_days
+    no longer counts as corroboration or catalyst, and surviving news carries its
+    real age (not a fixed 24h). If evidence exists but all of it is stale the
+    rating is trade_list_scoring.all_stale_score.
+
     Returns None when no evidence is recoverable for the symbol.
     """
     try:
@@ -528,8 +603,18 @@ def _rebuild_composite_score(db, symbol: str, max_articles: int = 100) -> Option
         from services.data_ingestion.reddit_client import RawSignal
         from services.scoring.advanced_scorer import default_score
 
+        cfg = _scoring_cfg()
+        max_age = cfg.get("evidence_max_age_days") or {}
+        now = datetime.now(timezone.utc)
+        found_any = False
+        stale_dropped = 0
+
         signals = []
         for insider in db.query(InsiderSignal).filter(InsiderSignal.symbol == symbol).all():
+            found_any = True
+            if _is_stale(_age_hours(insider.trade_date or insider.filing_date, now), max_age.get("insider", 30)):
+                stale_dropped += 1
+                continue
             signals.append(RawSignal(
                 symbol=symbol,
                 source="SEC_INSIDER",
@@ -545,6 +630,10 @@ def _rebuild_composite_score(db, symbol: str, max_articles: int = 100) -> Option
             SecFiling.filing_date.desc()
         ).limit(10).all()
         for filing in filings:
+            found_any = True
+            if _is_stale(_age_hours(filing.filing_date, now), max_age.get("filing", 14)):
+                stale_dropped += 1
+                continue
             signals.append(RawSignal(
                 symbol=symbol,
                 source="SEC_FILING",
@@ -584,18 +673,31 @@ def _rebuild_composite_score(db, symbol: str, max_articles: int = 100) -> Option
                 if key in news_seen:
                     continue
                 news_seen.add(key)
+                found_any = True
+                news_age = _age_hours(article.published_at or article.discovered_at, now)
+                if _is_stale(news_age, max_age.get("news", 7)):
+                    stale_dropped += 1
+                    continue
                 signals.append(RawSignal(
                     symbol=symbol,
                     source="NEWS",
                     title=title[:200],
                     upvotes=1,
-                    post_age=24,
+                    post_age=news_age if news_age is not None else 24,
                 ))
 
-        if not signals:
+        if not found_any:
             return None
+        if not signals:
+            stale_score = int(cfg.get("all_stale_score", 15))
+            if os.getenv("VERBOSE"):
+                print(f"[trade-list] {symbol}: all {stale_dropped} evidence items stale -> score {stale_score}")
+            return stale_score
         agg = aggregate_signals(signals)[0]
-        return default_score(agg).score
+        result = default_score(agg).score
+        if os.getenv("VERBOSE"):
+            print(f"[trade-list] {symbol}: evidence score {result} ({len(signals)} fresh, {stale_dropped} stale dropped)")
+        return result
     except Exception as exc:
         print(f"[trade-list] composite score rebuild error for {symbol}: {exc}")
         return None
@@ -665,7 +767,18 @@ async def _analyze_opportunity(db, opportunity) -> dict:
     # the same number. The confidence is still surfaced in the response below.
     composite = _rebuild_composite_score(db, symbol)
     if composite is not None:
-        opportunity.score = composite
+        gated, gate_reasons = apply_analysis_gate(
+            composite,
+            exposure_type=getattr(score, "exposure_type", None) if score is not None else None,
+            signal_type=action,
+            confidence=confidence if score is not None else None,
+        )
+        if os.getenv("VERBOSE"):
+            print(
+                f"[trade-list] {symbol}: evidence {composite} -> rating {gated} "
+                f"({'; '.join(gate_reasons) or 'no gate applied'})"
+            )
+        opportunity.score = gated
     opportunity.analyzed_at = datetime.now(timezone.utc)
     db.commit()
 
@@ -762,6 +875,38 @@ async def remove_from_trade_list(opportunity_id: int):
             status_code=500,
             detail=f"Failed to remove from trade list: {str(e)}"
         )
+    finally:
+        db.close()
+
+
+async def _run_engine_for_started_symbol(symbol: str) -> None:
+    """Run the trading engine over the tracked-symbol set after "Start Trading".
+
+    Start Trading adds the symbol to tracked_symbols; this immediately runs the
+    same pipeline the auto-scheduler runs (full tracked set, so hysteresis and
+    portfolio-scope run queries stay consistent) so the new symbol gets a
+    signal, and downstream paper/live evaluation sees it, without waiting for
+    the next interval. Skips quietly if another analysis holds the lock.
+    """
+    db = SessionLocal()
+    try:
+        from services.app_config import get_or_create_app_config
+        from routers.analysis import run_analysis_for_pending_articles
+
+        config = get_or_create_app_config(db)
+        symbols = [str(x).upper().strip() for x in (config.tracked_symbols or []) if str(x).strip()]
+        if symbol.upper() not in symbols:
+            symbols.append(symbol.upper())
+        print(f"[trade-list] Start Trading {symbol}: running engine analysis on {len(symbols)} tracked symbols")
+        result = await run_analysis_for_pending_articles(
+            db=db,
+            symbols=symbols,
+            trigger_source="start_trading",
+        )
+        outcome = "completed" if result is not None else "skipped (analysis busy or failed)"
+        print(f"[trade-list] Start Trading {symbol}: engine analysis {outcome}")
+    except Exception as exc:
+        print(f"[trade-list] Start Trading {symbol}: engine analysis error: {exc}")
     finally:
         db.close()
 
@@ -902,10 +1047,18 @@ async def update_status(
                 print(traceback.format_exc())
         
         db.commit()
-        
+
+        started = status == "trading" and old_status != "trading"
+        if started:
+            # Hand the new symbol to the trading engine now instead of waiting
+            # for the next scheduled run (which could be up to the auto-run
+            # interval away). Runs in the background: analysis takes minutes.
+            asyncio.create_task(_run_engine_for_started_symbol(opportunity.symbol))
+
         return {
             "message": f"Status updated to {status}",
-            "symbol_added_to_tracked": status == "trading" and old_status != "trading"
+            "symbol_added_to_tracked": started,
+            "engine_analysis_queued": started,
         }
         
     except HTTPException:

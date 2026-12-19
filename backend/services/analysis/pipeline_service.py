@@ -477,6 +477,7 @@ class PipelineService:
                     policy_change=float(result.get("policy_score", 0.0) or 0.0),
                     confidence=float(result.get("confidence", 0.0) or 0.0),
                     reasoning=str(result.get("reasoning", "") or ""),
+                    exposure_type=(str(result.get("exposure_type") or "").upper() or None),
                 )
             # Build model_inputs for debug visibility into what was sent to the model
             model_inputs = self._sentiment.build_model_input_debug(
