@@ -1,5 +1,8 @@
 # Release Notes
 
+## 🕒 Fix: Orders tab times were shifted by the UTC offset (#91)
+
+- The backend sends UTC timestamps with no zone suffix, which the browser read as local time (an order placed Fri 8:53 PM CST showed as Sat 2:53 AM). Order times are now interpreted as UTC and shown in your local time zone.
 ## 🔌 Local "Test Connection" tests Local (#111)
 
 - **Bug fixed:** with Local selected (not yet saved) and a cloud backend saved, Test Connection reported OpenRouter's catalog ("439 models, active: aion-labs/aion-2.0"). It now tests the backend implied by the selected local provider (Ollama, or vLLM for the others) via a validated `backend` query param on `/ollama/status`. It uses the **saved** URL for that backend (no URL is accepted on this unauthenticated route), so save URL edits before testing.
