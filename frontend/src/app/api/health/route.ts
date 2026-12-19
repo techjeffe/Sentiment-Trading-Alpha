@@ -11,7 +11,7 @@ export async function GET() {
         return NextResponse.json(
             {
                 status: "offline",
-                version: "1.0.0",
+                version: "1.1.0",
                 database_status: "unreachable",
                 runtime: {
                     started_at: null,

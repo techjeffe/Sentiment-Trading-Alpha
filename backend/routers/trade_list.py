@@ -7,7 +7,7 @@ Allows adding discovered opportunities to a trade list for tracking.
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Body
 from pydantic import BaseModel
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import asyncio
 import json
 import sys
@@ -20,6 +20,37 @@ sys.path.insert(0, str(backend_dir))
 from security import require_admin_token
 from database.engine import SessionLocal
 from database.models import TradingOpportunity, ScrapedArticle, SecFiling, InsiderSignal, PriceHistory
+
+def _expiry_cutoff() -> Optional[datetime]:
+    """Naive-UTC cutoff before which a watchlist row is expired (None = never expire).
+
+    Driven by logic_config.json data_retention.trade_list_days. Freshness is the
+    later of analyzed_at / added_at, so re-analyzing an item keeps it alive.
+    """
+    from config.logic_loader import get_logic_config
+    days = (get_logic_config().get("data_retention") or {}).get("trade_list_days", 7)
+    try:
+        days = float(days)
+    except (TypeError, ValueError):
+        days = 7
+    if days <= 0:
+        return None
+    return datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+
+
+def _not_expired():
+    """SQL clause: non-watchlist rows always pass; watchlist rows must be fresh."""
+    from sqlalchemy import or_, true
+    cutoff = _expiry_cutoff()
+    if cutoff is None:
+        return true()
+    return or_(TradingOpportunity.status != "watchlist", _last_touched() >= cutoff)
+
+
+def _last_touched():
+    from sqlalchemy import func
+    return func.coalesce(TradingOpportunity.analyzed_at, TradingOpportunity.added_at)
+
 
 router = APIRouter(prefix="/trade-list", tags=["trade-list"], dependencies=[Depends(require_admin_token)])
 
@@ -152,10 +183,17 @@ async def add_to_trade_list(request: AddToTradeListRequest):
         ).first()
         
         if existing:
-            raise HTTPException(
-                status_code=400,
-                detail=f"{request.symbol} is already in your trade list"
-            )
+            cutoff = _expiry_cutoff()
+            last = existing.analyzed_at or existing.added_at
+            if cutoff is not None and last is not None and last.replace(tzinfo=None) < cutoff:
+                # Expired watchlist row: replace it rather than blocking the re-add.
+                db.delete(existing)
+                db.flush()
+            else:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{request.symbol} is already in your trade list"
+                )
         
         # Create new trading opportunity
         opportunity = TradingOpportunity(
@@ -205,7 +243,12 @@ async def get_trade_list(
         query = db.query(TradingOpportunity).filter(
             TradingOpportunity.status == status,
             TradingOpportunity.score >= min_score
-        ).order_by(
+        )
+        # Only the watchlist expires; trading/closed rows are historical records.
+        cutoff = _expiry_cutoff()
+        if status == "watchlist" and cutoff is not None:
+            query = query.filter(_last_touched() >= cutoff)
+        query = query.order_by(
             TradingOpportunity.score.desc(),
             TradingOpportunity.added_at.desc()
         ).limit(limit)
@@ -394,7 +437,8 @@ async def analyze_all_opportunities():
     try:
         ids = [
             o.id for o in db.query(TradingOpportunity).filter(
-                TradingOpportunity.status.in_(["watchlist", "trading"])
+                TradingOpportunity.status.in_(["watchlist", "trading"]),
+                _not_expired(),  # don't resurrect expired rows by re-analyzing them
             ).all()
         ]
     finally:
@@ -894,18 +938,20 @@ async def get_trade_list_summary():
         status_counts = db.query(
             TradingOpportunity.status,
             func.count(TradingOpportunity.id).label('count')
-        ).group_by(TradingOpportunity.status).all()
+        ).filter(_not_expired()).group_by(TradingOpportunity.status).all()
         
         # Get average score
         avg_score = db.query(
             func.avg(TradingOpportunity.score)
         ).filter(
-            TradingOpportunity.status == "watchlist"
+            TradingOpportunity.status == "watchlist",
+            _not_expired(),
         ).scalar()
         
         # Get top opportunities
         top_opportunities = db.query(TradingOpportunity).filter(
-            TradingOpportunity.status == "watchlist"
+            TradingOpportunity.status == "watchlist",
+            _not_expired(),
         ).order_by(
             TradingOpportunity.score.desc()
         ).limit(5).all()
