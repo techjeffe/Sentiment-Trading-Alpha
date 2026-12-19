@@ -1,5 +1,12 @@
 # Release Notes
 
+## 🎨 Trading page: live shows only live, positions under the chart, equity range picker (#95)
+
+- **Equity range picker** on the broker equity charts: **7D** (minimum), **30D** (default), **1Y**, **Max**. Max/1Y trim the zero-equity padding Alpaca returns before the account was funded; long ranges show the year in the tooltip.
+- **Readable chart**: y-axis ticks no longer collapse to "$1.0k / $1.0k" on small accounts, and the chart is taller.
+- **Positions directly below the equity chart** on the Live Overview (the Positions tab still has them).
+- **Live means live**: the collapsed "Paper Trading — strategy simulation" expander is gone from the Live track; the Broker accounts table, order log, its counts and failure banners are scoped to the selected track (Live → live only; paper tracks → paper only).
+
 ## 🌙 Session logic updated for 23/5 trading; extended-hours toggle now honoured (#93)
 
 - New `services/market_hours.py` is the single schedule used by paper trading **and** Alpaca dispatch: overnight 8 PM–4 AM, pre-market 4–9:30, regular 9:30–4, after-hours 4–8 PM; **the week runs Sunday 8 PM ET → Friday 8 PM ET** (Friday night, Saturday and Sunday daytime are closed).

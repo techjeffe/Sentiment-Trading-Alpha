@@ -397,6 +397,33 @@ function EquityCurve({ data }: { data: EquityPoint[] }) {
 
 // â”€â”€â”€ Alpaca Equity Curve â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+type EquityRange = "7D" | "30D" | "1Y" | "MAX";
+const EQUITY_RANGES: { id: EquityRange; label: string; period: string }[] = [
+    { id: "7D", label: "7D", period: "1W" },
+    { id: "30D", label: "30D", period: "1M" },
+    { id: "1Y", label: "1Y", period: "1A" },
+    { id: "MAX", label: "Max", period: "5A" },
+];
+const equityRangePeriod = (r: EquityRange) => EQUITY_RANGES.find((x) => x.id === r)!.period;
+
+function RangePicker({ value, onChange }: { value: EquityRange; onChange: (r: EquityRange) => void }) {
+    return (
+        <div role="tablist" aria-label="Equity range" className="ml-auto flex items-center gap-1 rounded-lg bg-slate-800/60 border border-slate-700/50 p-0.5">
+            {EQUITY_RANGES.map((r) => (
+                <button
+                    key={r.id}
+                    role="tab"
+                    aria-selected={value === r.id}
+                    onClick={() => onChange(r.id)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-semibold ${value === r.id ? "bg-slate-700 text-white" : "text-slate-400 hover:text-slate-200"}`}
+                >
+                    {r.label}
+                </button>
+            ))}
+        </div>
+    );
+}
+
 function AlpacaEquityCurve({ history }: { history: AlpacaPortfolioHistory }) {
     if (!history.timestamp || history.timestamp.length === 0) {
         return (
@@ -406,10 +433,17 @@ function AlpacaEquityCurve({ history }: { history: AlpacaPortfolioHistory }) {
         );
     }
 
-    const chartData = history.timestamp.map((ts, i) => ({
-        x: i,
+    // Alpaca pads ranges longer than the account's life with zero-equity points; drop them.
+    const firstFunded = history.equity.findIndex((e) => (e ?? 0) > 0);
+    const startAt = firstFunded > 0 ? firstFunded : 0;
+    const longSpan = history.timestamp.length > 1 && (history.timestamp[history.timestamp.length - 1] - history.timestamp[startAt]) > 100 * 86400;
+    const chartData = history.timestamp.slice(startAt).map((ts, k) => {
+        const i = k + startAt;
+        return { ts, i };
+    }).map(({ ts, i }, k) => ({
+        x: k,
         equity: history.equity[i] ?? 0,
-        label: new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+        label: new Date(ts * 1000).toLocaleDateString(undefined, longSpan ? { month: "short", day: "numeric", year: "numeric" } : { month: "short", day: "numeric" }),
     }));
 
     const equities = chartData.map(d => d.equity).filter(Boolean);
@@ -418,13 +452,13 @@ function AlpacaEquityCurve({ history }: { history: AlpacaPortfolioHistory }) {
     const lastPnl = (history.profit_loss ?? [])[history.profit_loss.length - 1] ?? 0;
 
     return (
-        <ResponsiveContainer width="100%" height={160}>
+        <ResponsiveContainer width="100%" height={220}>
             <LineChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
                 <XAxis dataKey="x" hide />
                 <YAxis
                     domain={[minEq * 0.998, maxEq * 1.002]}
-                    tickFormatter={(v) => `$${(v / 1000).toFixed(1)}k`}
+                    tickFormatter={(v) => (Math.abs(v) >= 10000 ? `$${(v / 1000).toFixed(1)}k` : `$${Math.round(v).toLocaleString()}`)}
                     tick={{ fill: "#64748b", fontSize: 10 }}
                     width={52}
                 />
@@ -479,7 +513,7 @@ function TradingPageContent() {
     const [circuitBreakerReason, setCircuitBreakerReason] = useState<string | null>(null);
     const [reEnabling, setReEnabling] = useState(false);
 
-    const [paperExpanded, setPaperExpanded] = useState(false);
+    const [equityRange, setEquityRange] = useState<EquityRange>("30D");
 
     // Closed trades pagination (older trades beyond the initial 4-day window)
     const [olderTrades, setOlderTrades] = useState<ClosedTrade[]>([]);
@@ -571,8 +605,8 @@ function TradingPageContent() {
                 fetch("/api/alpaca/orders?limit=50", { cache: "no-store" }),
                 fetch("/api/alpaca/account?mode=paper", { cache: "no-store" }),
                 fetch("/api/alpaca/account?mode=live", { cache: "no-store" }),
-                fetch("/api/alpaca/portfolio-history?mode=paper&period=1M&timeframe=1D", { cache: "no-store" }),
-                fetch("/api/alpaca/portfolio-history?mode=live&period=1M&timeframe=1D", { cache: "no-store" }),
+                fetch(`/api/alpaca/portfolio-history?mode=paper&period=${equityRangePeriod(equityRange)}&timeframe=1D`, { cache: "no-store" }),
+                fetch(`/api/alpaca/portfolio-history?mode=live&period=${equityRangePeriod(equityRange)}&timeframe=1D`, { cache: "no-store" }),
                 fetch("/api/alpaca/positions?mode=live", { cache: "no-store" }),
                 fetch("/api/alpaca/live-summary", { cache: "no-store" }),
                 fetch("/api/alpaca/circuit-breaker/status", { cache: "no-store" }),
@@ -619,7 +653,7 @@ function TradingPageContent() {
                 setCircuitBreakerReason(cbStatus?.reason ?? null);
             }
         } catch { /* silent — Alpaca may not be configured */ }
-    }, []);
+    }, [equityRange]);
 
     useEffect(() => { load(); loadAlpaca(); }, [load, loadAlpaca]);
 
@@ -867,7 +901,10 @@ function TradingPageContent() {
         },
         pnl: (p) => calculateUnrealizedPnlForLive(p, livePrices[p.symbol]?.price).pnl,
     });
-    const orderSort = useSort(alpacaOrders, {
+    // Live shows only live; the paper tracks show only paper.
+    const trackMode: BrokerMode = preferredTrack === "alpaca_live" ? "live" : "paper";
+    const scopedOrders = alpacaOrders.filter((o) => o.trading_mode === trackMode);
+    const orderSort = useSort(scopedOrders, {
         symbol: (o) => o.symbol,
         side: (o) => o.side,
         amount: (o) => o.notional ?? o.qty,
@@ -1029,7 +1066,7 @@ function TradingPageContent() {
                             {([
                                 ["overview", "Overview"],
                                 ["positions", "Positions"],
-                                ["orders", `Orders${alpacaOrders.length ? ` (${alpacaOrders.length})` : ""}`],
+                                ["orders", `Orders${scopedOrders.length ? ` (${scopedOrders.length})` : ""}`],
                                 ["history", "History"],
                             ] as const).map(([id, label]) => (
                                 <button
@@ -1092,7 +1129,18 @@ function TradingPageContent() {
                                 </p>
 
                                 </>)}
-                                {subTab === "positions" && (<>
+                                {subTab === "overview" && alpacaHistories.live && (
+                                    <div className="rounded-xl p-5 border border-rose-500/40" style={{ background: "rgba(30,41,59,0.7)" }}>
+                                        <div className="flex items-center gap-2 mb-4">
+                                            <span className="w-2 h-2 rounded-full shrink-0 bg-rose-400" />
+                                            <p className="text-sm font-semibold text-white">Alpaca Live Equity</p>
+                                            <span className={`rounded-full border px-2 py-0.5 text-xs uppercase tracking-wider font-medium ml-1 ${modeBadgeClass("live")}`}>LIVE</span>
+                                            <RangePicker value={equityRange} onChange={setEquityRange} />
+                                        </div>
+                                        <AlpacaEquityCurve history={alpacaHistories.live} />
+                                    </div>
+                                )}
+                                {(subTab === "positions" || subTab === "overview") && (<>
                                 {/* Live open positions — from Alpaca live positions endpoint */}
                                 <div className="rounded-xl border border-rose-500/20 overflow-hidden" style={{ background: "rgba(30,41,59,0.7)" }}>
                                     <div className="px-5 py-4 border-b border-white/8 flex items-center gap-2">
@@ -1247,7 +1295,7 @@ function TradingPageContent() {
                         )}
 
                         {/* Broker accounts — compact flat table */}
-                        {subTab === "overview" && (configuredBrokerModes.length > 0 || alpacaOrders.length > 0) && (
+                        {subTab === "overview" && preferredTrack !== "alpaca_live" && (configuredBrokerModes.length > 0 || alpacaOrders.length > 0) && (
                             <section className="card-secondary !p-0 overflow-hidden">
                                 <div className="flex items-center gap-2 px-5 py-3 border-b border-slate-700/50">
                                     <Activity size={14} className="text-slate-400" />
@@ -1267,7 +1315,7 @@ function TradingPageContent() {
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-800/80">
-                                            {brokerModes.map((mode) => {
+                                            {brokerModes.filter((m) => m === trackMode).map((mode) => {
                                                 const account = alpacaAccounts[mode];
                                                 const configured = !!alpacaStatus?.secrets?.[mode]?.configured;
                                                 const isLive = mode === "live";
@@ -1306,13 +1354,13 @@ function TradingPageContent() {
                         {/* ── Equity curves: live first when live is preferred ── */}
                         {subTab === "overview" && (preferredTrack === "alpaca_live" ? (
                             <>
-                                {alpacaHistories.live && (
+                                {!alpacaLiveEnabled && alpacaHistories.live && (
                                     <div className="rounded-xl p-5 border border-rose-500/40" style={{ background: "rgba(30,41,59,0.7)" }}>
                                         <div className="flex items-center gap-2 mb-4">
                                             <span className="w-2 h-2 rounded-full shrink-0 bg-rose-400" />
                                             <p className="text-sm font-semibold text-white">Alpaca Live Equity</p>
                                             <span className={`rounded-full border px-2 py-0.5 text-xs uppercase tracking-wider font-medium ml-1 ${modeBadgeClass("live")}`}>LIVE</span>
-                                            <p className="text-xs text-slate-400 ml-auto">30-day broker account equity</p>
+                                            <RangePicker value={equityRange} onChange={setEquityRange} />
                                         </div>
                                         <AlpacaEquityCurve history={alpacaHistories.live} />
                                     </div>
@@ -1344,7 +1392,7 @@ function TradingPageContent() {
                                                 <span className={`rounded-full border px-2 py-0.5 text-xs uppercase tracking-wider font-medium ml-1 ${modeBadgeClass(mode)}`}>
                                                     {mode.toUpperCase()}
                                                 </span>
-                                                <p className="text-xs text-slate-400 ml-auto">30-day broker account equity</p>
+                                                <RangePicker value={equityRange} onChange={setEquityRange} />
                                             </div>
                                             <AlpacaEquityCurve history={alpacaHistories[mode]!} />
                                         </div>
@@ -1354,190 +1402,7 @@ function TradingPageContent() {
 
                         {/* ── Paper Trading: collapsible expander when Alpaca Live is active ── */}
                         {preferredTrack === "alpaca_live" ? (
-                            subTab === "overview" ? (
-                            <div className="rounded-xl border border-slate-700/40 overflow-hidden" style={{ background: "rgba(15,23,42,0.5)" }}>
-                                <button
-                                    type="button"
-                                    onClick={() => setPaperExpanded(p => !p)}
-                                    className="w-full px-5 py-4 flex items-center justify-between hover:bg-white/4 transition-colors"
-                                >
-                                    <div className="flex items-center gap-2">
-                                        <BarChart2 size={14} className="text-slate-400" />
-                                        <span className="text-sm font-medium text-slate-400">Paper Trading</span>
-                                        <span className="text-xs text-slate-500 ml-1">strategy simulation</span>
-                                    </div>
-                                    <ChevronDown size={14} className={`text-slate-400 transition-transform duration-200 ${paperExpanded ? "rotate-180" : ""}`} />
-                                </button>
-                                {paperExpanded && (
-                                    <div className="border-t border-slate-700/40 px-4 pb-4 pt-4 space-y-4">
-                                        {/* Paper stats */}
-                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                                            <StatCard label="Net P&L" value={fmtDollar(s!.total_pnl)} sub={`${fmt(s!.total_pnl_pct)}% of deployed`} color={pnlColor(s!.total_pnl)} />
-                                            <StatCard label="Realized" value={fmtDollar(s!.realized_pnl)} sub={`${s!.closed_trades} closed`} color={pnlColor(s!.realized_pnl)} />
-                                            <StatCard label="Win Rate" value={`${s!.win_rate.toFixed(0)}%`} sub={`${s!.win_count}W / ${s!.loss_count}L`} color={s!.win_rate >= 50 ? "text-emerald-400" : "text-red-400"} />
-                                            <StatCard label="Open P&L" value={fmtDollar(derivedOpenPnl)} sub={`${s!.open_positions} open`} color={pnlColor(derivedOpenPnl)} />
-                                        </div>
-                                        {/* Paper equity curves */}
-                                        <div className="rounded-xl p-5 border border-white/8" style={{ background: "rgba(30,41,59,0.7)" }}>
-                                            <div className="flex items-center gap-2 mb-4">
-                                                <BarChart2 size={14} className="text-slate-400" />
-                                                <p className="text-sm font-semibold text-white">Strategy Paper Equity</p>
-                                                <p className="text-xs text-slate-400 ml-auto">Cumulative realized P&L</p>
-                                            </div>
-                                            <EquityCurve data={data.equity_curve} />
-                                        </div>
-                                        {alpacaHistories.paper && (
-                                            <div className="rounded-xl p-5 border border-sky-500/20" style={{ background: "rgba(30,41,59,0.7)" }}>
-                                                <div className="flex items-center gap-2 mb-4">
-                                                    <span className="w-2 h-2 rounded-full shrink-0 bg-sky-400" />
-                                                    <p className="text-sm font-semibold text-white">Alpaca Paper Equity</p>
-                                                    <span className={`rounded-full border px-2 py-0.5 text-xs uppercase tracking-wider font-medium ml-1 ${modeBadgeClass("paper")}`}>PAPER</span>
-                                                    <p className="text-xs text-slate-400 ml-auto">30-day broker account equity</p>
-                                                </div>
-                                                <AlpacaEquityCurve history={alpacaHistories.paper} />
-                                            </div>
-                                        )}
-                                        {/* Paper open positions */}
-                                        {data.open_positions.length > 0 ? (
-                                            <div className="rounded-xl border border-white/8 overflow-hidden" style={{ background: "rgba(30,41,59,0.7)" }}>
-                                                <div className="px-5 py-4 border-b border-white/8 flex items-center gap-2">
-                                                    <Activity size={14} className="text-emerald-400" />
-                                                    <p className="text-sm font-semibold text-white">Strategy Paper Open Positions</p>
-                                                    <span className="ml-auto text-xs text-slate-400">{data.open_positions.length} position{data.open_positions.length !== 1 ? "s" : ""}</span>
-                                                </div>
-                                                <div className="overflow-x-auto">
-                                                    <table className="w-full text-xs">
-                                                        <thead>
-                                                            <tr className="border-b border-white/6 text-xs uppercase tracking-wider text-slate-400">
-                                                                <SortTh label="Ticker" sortKey="ticker" sort={openSort.sort} onToggle={openSort.toggle} align="left" />
-                                                                <SortTh label="Direction" sortKey="direction" sort={openSort.sort} onToggle={openSort.toggle} align="left" />
-                                                                <SortTh label="Leverage" sortKey="leverage" sort={openSort.sort} onToggle={openSort.toggle} align="left" />
-                                                                <th className="px-4 py-2.5 text-left">Type</th>
-                                                                <th className="px-4 py-2.5 text-left">Window</th>
-                                                                <SortTh label="Entry" sortKey="entry" sort={openSort.sort} onToggle={openSort.toggle} align="right" />
-                                                                <SortTh label="Current" sortKey="current" sort={openSort.sort} onToggle={openSort.toggle} align="right" />
-                                                                <SortTh label="P&L" sortKey="pnl" sort={openSort.sort} onToggle={openSort.toggle} align="right" />
-                                                                <SortTh label="Entered" sortKey="entered" sort={openSort.sort} onToggle={openSort.toggle} align="left" />
-                                                                <th className="px-4 py-2.5 text-left">Session</th>
-                                                                <th className="px-4 py-2.5 text-right">Actions</th>
-                                                            </tr>
-                                                        </thead>
-                                                        <tbody>
-                                                            {openSort.sorted.map((pos) => {
-                                                                const livePrice = livePrices[pos.execution_ticker]?.price;
-                                                                const { pnl, pct } = calculateUnrealizedPnl(pos, livePrice);
-                                                                const displayPrice = livePrice ?? pos.current_price;
-                                                                return (
-                                                                    <tr key={pos.id} className="border-b border-white/4 hover:bg-white/4 transition-colors">
-                                                                        <td className="px-4 py-3 font-semibold text-white">
-                                                                            {pos.execution_ticker}
-                                                                            <span className="text-slate-400 font-normal ml-1 text-xs">({pos.underlying})</span>
-                                                                        </td>
-                                                                        <td className="px-4 py-3"><DirectionBadge signal={pos.signal_type} /></td>
-                                                                        <td className="px-4 py-3 text-slate-300">{pos.leverage}</td>
-                                                                        <td className="px-4 py-3"><ConvictionBadge conviction={pos.conviction_level} tradingType={pos.trading_type} /></td>
-                                                                        <td className="px-4 py-3"><WindowBadge active={pos.window_active} remaining={pos.window_remaining_minutes} /></td>
-                                                                        <td className="px-4 py-3 text-right font-mono text-slate-300">${pos.entry_price.toFixed(2)}</td>
-                                                                        <td className="px-4 py-3 text-right font-mono text-slate-200">${displayPrice.toFixed(2)}</td>
-                                                                        <td className="px-4 py-3 text-right">
-                                                                            <span className={`inline-block rounded px-1.5 py-0.5 border text-xs font-semibold ${pnlBg(pnl)}`}>
-                                                                                {fmtDollar(pnl)} ({fmt(pct)}%)
-                                                                            </span>
-                                                                        </td>
-                                                                        <td className="px-4 py-3 text-slate-400">{fmtDate(pos.entered_at)}</td>
-                                                                        <td className="px-4 py-3"><SessionBadge session={pos.market_session} /></td>
-                                                                        <td className="px-4 py-3 text-right">
-                                                                            <button
-                                                                                onClick={() => handleClosePosition(pos.id)}
-                                                                                className="rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-xs font-semibold text-rose-400 hover:bg-rose-500/20 transition-colors"
-                                                                            >
-                                                                                Close
-                                                                            </button>
-                                                                        </td>
-                                                                    </tr>
-                                                                );
-                                                            })}
-                                                        </tbody>
-                                                    </table>
-                                                </div>
-                                            </div>
-                                        ) : (
-                                            <div className="rounded-xl border border-white/8 px-5 py-6 flex items-center gap-3 text-slate-400 text-sm" style={{ background: "rgba(30,41,59,0.7)" }}>
-                                                <Minus size={16} /> No open positions
-                                            </div>
-                                        )}
-                                        {/* Paper closed trades */}
-                                        {(data.closed_trades.length > 0 || olderTrades.length > 0) ? (
-                                            <div className="rounded-xl border border-white/8 overflow-hidden" style={{ background: "rgba(30,41,59,0.7)" }}>
-                                                <div className="px-5 py-4 border-b border-white/8 flex items-center gap-2">
-                                                    <DollarSign size={14} className="text-slate-400" />
-                                                    <p className="text-sm font-semibold text-white">Strategy Paper Closed Trades</p>
-                                                    <span className="ml-auto text-xs text-slate-400">
-                                                        {data.closed_trades.length + olderTrades.length} trades
-                                                        {totalOlderAvailable != null && (
-                                                            <span className="ml-1">({totalOlderAvailable} older available)</span>
-                                                        )}
-                                                    </span>
-                                                </div>
-                                                <div className="overflow-x-auto">
-                                                    <table className="w-full text-xs">
-                                                        <thead>
-                                                            <tr className="border-b border-white/6 text-xs uppercase tracking-wider text-slate-400">
-                                                                <th className="px-4 py-2.5 text-left">Ticker</th>
-                                                                <th className="px-4 py-2.5 text-left">Direction</th>
-                                                                <th className="px-4 py-2.5 text-left">Leverage</th>
-                                                                <th className="px-4 py-2.5 text-right">Entry</th>
-                                                                <th className="px-4 py-2.5 text-right">Exit</th>
-                                                                <th className="px-4 py-2.5 text-right">Realized P&L</th>
-                                                                <th className="px-4 py-2.5 text-left">Closed At</th>
-                                                                <th className="px-4 py-2.5 text-left">Session</th>
-                                                            </tr>
-                                                        </thead>
-                                                        <tbody>
-                                                            {[...data.closed_trades, ...olderTrades].map((trade) => (
-                                                                <tr key={trade.id} className="border-b border-white/4 hover:bg-white/4 transition-colors">
-                                                                    <td className="px-4 py-3 font-semibold text-white">
-                                                                        {trade.execution_ticker}
-                                                                        <span className="text-slate-400 font-normal ml-1 text-xs">({trade.underlying})</span>
-                                                                    </td>
-                                                                    <td className="px-4 py-3"><DirectionBadge signal={trade.signal_type} /></td>
-                                                                    <td className="px-4 py-3 text-slate-300">{trade.leverage}</td>
-                                                                    <td className="px-4 py-3 text-right font-mono text-slate-300">${trade.entry_price.toFixed(2)}</td>
-                                                                    <td className="px-4 py-3 text-right font-mono text-slate-300">${trade.exit_price.toFixed(2)}</td>
-                                                                    <td className="px-4 py-3 text-right">
-                                                                        <span className={`inline-block rounded px-1.5 py-0.5 border text-xs font-semibold ${pnlBg(trade.realized_pnl)}`}>
-                                                                            {fmtDollar(trade.realized_pnl)} ({fmt(trade.realized_pnl_pct)}%)
-                                                                        </span>
-                                                                    </td>
-                                                                    <td className="px-4 py-3 text-slate-400">{fmtDate(trade.exited_at)}</td>
-                                                                    <td className="px-4 py-3"><SessionBadge session={trade.market_session} /></td>
-                                                                </tr>
-                                                            ))}
-                                                        </tbody>
-                                                    </table>
-                                                </div>
-                                                {data.closed_trades.length > 0 && !olderTradesLoadingFirst && (
-                                                    <div className="px-5 py-4 border-t border-white/6 flex justify-center">
-                                                        <button
-                                                            type="button"
-                                                            onClick={loadOlderTrades}
-                                                            disabled={loadingOlder}
-                                                            className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-800/60 px-4 py-2 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-700/60 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                                        >
-                                                            {loadingOlder ? <><RefreshCw size={12} className="animate-spin" /> Loading...</> : <>Show More Older Trades</>}
-                                                        </button>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        ) : (
-                                            <div className="rounded-xl border border-white/8 px-5 py-6 flex items-center gap-3 text-slate-400 text-sm" style={{ background: "rgba(30,41,59,0.7)" }}>
-                                                <Minus size={16} /> No closed trades yet &mdash; trades close when the signal changes or flips direction
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
-                            ) : null
+                            null  /* Live view shows only live; use the track selector for paper. */
                         ) : (
                             <>
                                 {subTab === "positions" && (<>
@@ -1706,31 +1571,29 @@ function TradingPageContent() {
                         <button type="button" onClick={() => setCloseNotice(null)} className="ml-auto text-sky-300 hover:text-white">Dismiss</button>
                     </div>
                 )}
-                {subTab === "orders" && alpacaOrders.length === 0 && (
+                {subTab === "orders" && scopedOrders.length === 0 && (
                     <div className="rounded-xl border border-white/8 px-5 py-6 flex items-center gap-3 text-slate-400 text-sm" style={{ background: "rgba(30,41,59,0.7)" }}>
                         <Minus size={16} /> No broker orders yet
                     </div>
                 )}
-                {subTab === "orders" && alpacaOrders.length > 0 && (
+                {subTab === "orders" && scopedOrders.length > 0 && (
                     <div className="rounded-xl border border-slate-700/60 overflow-hidden" style={{ background: "rgba(30,41,59,0.7)" }}>
                         <div className="px-5 py-4 border-b border-white/8 flex items-center gap-2">
                             <span className="w-2 h-2 rounded-full shrink-0 bg-slate-400" />
                             <p className="text-sm font-semibold text-white">Alpaca Order Log</p>
-                            {brokerModes.map((mode) => (
-                                <span key={mode} className={`ml-1 rounded-full border px-2 py-0.5 text-xs uppercase tracking-wider font-medium ${modeBadgeClass(mode)}`}>
-                                    {mode.toUpperCase()} {brokerOrderCounts[mode] ?? 0}
-                                </span>
-                            ))}
-                            <span className="ml-auto text-xs text-slate-400">{alpacaOrders.length} orders{orderSort.sort?.key === "time" ? ` · sorted by time, ${orderSort.sort.dir === "desc" ? "newest" : "oldest"} first` : ""}</span>
+                            <span className={`ml-1 rounded-full border px-2 py-0.5 text-xs uppercase tracking-wider font-medium ${modeBadgeClass(trackMode)}`}>
+                                {trackMode.toUpperCase()}
+                            </span>
+                            <span className="ml-auto text-xs text-slate-400">{scopedOrders.length} orders{orderSort.sort?.key === "time" ? ` · sorted by time, ${orderSort.sort.dir === "desc" ? "newest" : "oldest"} first` : ""}</span>
                         </div>
-                        {latestLiveOrderError && (
+                        {trackMode === "live" && latestLiveOrderError && (
                             <div className="mx-5 mt-4 rounded-lg border border-amber-600/40 bg-amber-900/20 px-4 py-3 text-xs text-amber-200">
                                 Latest live order failure: {latestLiveOrderError.symbol} {latestLiveOrderError.side.toUpperCase()} was blocked.
                                 {" "}
                                 <span className="text-amber-300">{latestLiveOrderError.error_message}</span>
                             </div>
                         )}
-                        {latestPaperOrderError && (
+                        {trackMode === "paper" && latestPaperOrderError && (
                             <div className="mx-5 mt-4 rounded-lg border border-amber-600/40 bg-amber-900/20 px-4 py-3 text-xs text-amber-200">
                                 Latest paper order blocked: {latestPaperOrderError.symbol} {latestPaperOrderError.side.toUpperCase()}
                                 {" — "}
