@@ -254,6 +254,22 @@ class AlpacaBroker:
         r.raise_for_status()
         return r.json()
 
+    def close_all_positions(self, cancel_orders: bool = True) -> List[Dict[str, Any]]:
+        """Liquidate every open position (DELETE /v2/positions).
+
+        With ``cancel_orders`` Alpaca cancels all open orders first, which frees shares
+        held by stop/bracket legs. Returns Alpaca's per-symbol results
+        (``[{"symbol", "status", "body"}, ...]``; 207 multi-status).
+        """
+        flag = "true" if cancel_orders else "false"
+        r = httpx.delete(self._base + f"/v2/positions?cancel_orders={flag}", headers=self._headers, timeout=30)
+        r.raise_for_status()
+        try:
+            data = r.json()
+        except Exception:
+            return []
+        return data if isinstance(data, list) else []
+
     def close_position_releasing_orders(self, symbol: str, wait_seconds: float = 5.0) -> Dict[str, Any]:
         """Close a position, cancelling the symbol's open orders first if they hold the shares.
 
@@ -461,24 +477,14 @@ def _has_live_open_order(db, paper_trade_id) -> bool:
 
 
 def _is_extended_hours_now(config=None) -> bool:
-    """Return True during Alpaca-supported pre/post-market windows when enabled."""
-    from datetime import time as time_cls
-    from zoneinfo import ZoneInfo
-    _ET = ZoneInfo("America/New_York")
-    now_et = datetime.now(_ET)
-    if now_et.weekday() >= 5:
-        return False
-    t = now_et.time()
+    """True during pre-market, after-hours or the overnight (23/5) session, when enabled."""
+    from services import market_hours as _mh
     allow_ext = True
     if config is not None:
         allow_ext = bool(getattr(config, "allow_extended_hours_trading", True))
     if not allow_ext:
         return False
-    reg_open  = time_cls(9, 30)
-    reg_close = time_cls(16, 0)
-    ext_open  = time_cls(4, 0)
-    ext_close = time_cls(20, 0)
-    return ext_open <= t < reg_open or reg_close < t <= ext_close
+    return _mh.classify() in _mh.EXTENDED_STATUSES
 
 
 def _is_regular_market_hours_now() -> bool:

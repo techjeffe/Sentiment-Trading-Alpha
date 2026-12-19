@@ -3,6 +3,57 @@
 ## 🕒 Fix: Orders tab times were shifted by the UTC offset (#91)
 
 - The backend sends UTC timestamps with no zone suffix, which the browser read as local time (an order placed Fri 8:53 PM CST showed as Sat 2:53 AM). Order times are now interpreted as UTC and shown in your local time zone.
+## 🔌 Local "Test Connection" tests Local (#111)
+
+- **Bug fixed:** with Local selected (not yet saved) and a cloud backend saved, Test Connection reported OpenRouter's catalog ("439 models, active: aion-labs/aion-2.0"). It now tests the backend implied by the selected local provider (Ollama, or vLLM for the others) via a validated `backend` query param on `/ollama/status`. It uses the **saved** URL for that backend (no URL is accepted on this unauthenticated route), so save URL edits before testing.
+## 🧭 Model pickers moved to Models & Providers; local models always listed (#109)
+
+- **Admin → Setup → Models & Providers** now contains everything about models: provider/key/URL (LLM Configuration), then **Analysis depth** and the **Stage 1 / Stage 2 model pickers** (Model Orchestration). They used to be under *Strategy → Risk Profile & Pipeline*, which is why there was nowhere obvious to set a model. *Risk Profile & Pipeline* keeps risk profile, red-team review, article volume and parallel slots. Admin search keywords and the per-section "unsaved" dot follow the move.
+- **Bug fixed:** "No Ollama models detected" with Ollama running. Local models were only fetched when the *saved* backend was Ollama; with a cloud backend saved the list was always empty. Ollama is now always queried (cloud models were already independent), so the pickers show both while you switch between Local and Cloud. The empty-state message is now backend-aware instead of always saying Ollama.
+## 🔧 `.env` no longer overwrites model / URL settings saved in Admin (#107)
+
+- **Bug fixed:** `OPENAI_MODEL`, `OPENAI_BASE_URL`, `OLLAMA_URL` and `INFERENCE_BACKEND` from `.env` were re-applied on **every config read**, so a model, cloud URL or Ollama URL saved in Admin reverted immediately (it looked like the model could not be changed).
+- Environment variables now only **seed** a setting while it is blank or still at its shipped default (`gpt-4o-mini`, `https://api.openai.com/v1`, `http://localhost:11434/api/generate`, backend `ollama`). Anything you choose in Admin wins and survives restarts and rebuilds. To go back to the `.env` value, set the field back to its default.
+- Existing installs: your saved values are unchanged (the current `.env` values were already saved), you can now edit them.
+## 🧯 Status checks no longer bill a random OpenRouter model (aion-labs/aion-2.0) (#105)
+
+- **Bug fixed:** the cloud status/Test Connection check verified your key by sending a real 1-token chat request to the *alphabetically first* model in the provider's catalog. On OpenRouter that is `aion-labs/aion-2.0`, so it showed up on your key even though the app never uses it. It also reported that model as the "active" one.
+- The probe now targets only your **configured model** (`openai_model`, or `OPENAI_MODEL`), is **skipped** if none is set, and its result is **cached** (10 min on success, 1 min on failure) so UI polling costs nothing. `active_model` now reports the configured model. Local-backend model listings no longer make chat calls at all (list only).
+## 🔇 yfinance `Ticker.fast_info` DeprecationWarning removed (#103)
+
+- `get_realtime_quote` no longer uses the deprecated `Ticker.fast_info` (which logged a warning on every quote with yfinance 1.9). Last price, previous close and day range now come from daily history bars (same values: most recent regular session, previous close = the session before). The extended-hours 1-minute path is unchanged. The quote's `source` label is now `yfinance_daily_history` (was `yfinance_fast_info`); nothing in the codebase reads it.
+## 🏷 OpenRouter now sees which app is using the tokens (#101)
+
+- Requests to `openrouter.ai` (chat completions, model list, status check) now send `X-Title: Sentiment Trading Alpha` and `HTTP-Referer` (the project's GitHub URL), so usage is attributed to the app in your OpenRouter dashboard. Other providers (OpenAI, custom, local) do not receive these headers. No config or migration needed.
+
+## 🎯 Trade List score now respects evidence age and the analysis verdict; Start Trading runs the engine (#99)
+
+- **Bug fixed:** INBX scored 70 with a Neutral/HOLD "stale, already priced" rationale, and TSN scored 70 with `UNRELATED` exposure, 5% confidence and HOLD. The rating counted evidence volume only: news was scored as a fixed 24h old whatever its age, and the analysis verdict never reached the score.
+- **Evidence age:** news/insider/filing evidence older than `trade_list_scoring.evidence_max_age_days` (7/30/14 days) no longer counts as corroboration or catalyst; fresh news carries its real age. All-stale evidence rates `all_stale_score` (15).
+- **Analysis gate:** after an analysis the rating is capped by `UNRELATED` (20) or `HOLD` (40) and halved below 35% confidence. All thresholds are in `logic_config.json` → `trade_list_scoring`; `VERBOSE=1` prints the evidence score, gate and reasons. Existing stored scores update the next time an item is analyzed.
+- `SentimentScore` gains an optional `exposure_type` (additive, no migration).
+- **Start Trading** now queues an immediate background engine run over the tracked set (`trigger_source=start_trading`) instead of waiting for the next scheduled run.
+- Tests: stale-evidence, gate (INBX/TSN cases) and Start Trading engine hand-off. README and REFERENCE updated.
+
+## 🎨 UI/UX pass: Admin by task, one Live|Paper switch, Close all, held-shares badge, Needs attention (#97)
+
+- **Admin** is regrouped by task: Setup (Models & Providers, Symbols & Feeds) · Strategy (Risk Profile & Pipeline, Entry/Exit & Sizing Rules) · Safety & Live (Live Trading & Safety Limits) · Automation & Alerts. New **Find a setting** search (matches field names, e.g. "stop loss", "telegram"), **LIVE** badges on sections that can change real-money behaviour, and an amber **unsaved-changes count per section**. Section ids and Save/Discard/typed-`LIVE` behaviour are unchanged.
+- **Trading**: one **LIVE | PAPER** switch (Paper has Alpaca paper / Strategy ledger). A **HELD** badge on positions whose shares are reserved by open orders (`qty_available < qty`), so a Close that needs to release stops is visible beforehand. **Close all positions** on the Live table: cancels open orders and sells everything, behind a typed `CLOSE ALL` dialog; new `POST /alpaca/positions/close-all` enforces mode + the phrase server-side and logs every order.
+- **Dashboard** gains **Needs attention**: tripped circuit breaker, live dispatch errors (last 7 days), orphaned orders, live orders that failed in the last 24h, Trade List items awaiting review, each linking to the fix. Older unacknowledged dispatch errors (138 from September) are no longer surfaced.
+- README (Trading page, Admin layout, Market Hours) and REFERENCE (close endpoints, 23/5 session table) updated.
+
+## 🎨 Trading page: live shows only live, positions under the chart, equity range picker (#95)
+
+- **Equity range picker** on the broker equity charts: **7D** (minimum), **30D** (default), **1Y**, **Max**. Max/1Y trim the zero-equity padding Alpaca returns before the account was funded; long ranges show the year in the tooltip.
+- **Readable chart**: y-axis ticks no longer collapse to "$1.0k / $1.0k" on small accounts, and the chart is taller.
+- **Positions directly below the equity chart** on the Live Overview (the Positions tab still has them).
+- **Live means live**: the collapsed "Paper Trading — strategy simulation" expander is gone from the Live track; the Broker accounts table, order log, its counts and failure banners are scoped to the selected track (Live → live only; paper tracks → paper only).
+
+## 🌙 Session logic updated for 23/5 trading; extended-hours toggle now honoured (#93)
+
+- New `services/market_hours.py` is the single schedule used by paper trading **and** Alpaca dispatch: overnight 8 PM–4 AM, pre-market 4–9:30, regular 9:30–4, after-hours 4–8 PM; **the week runs Sunday 8 PM ET → Friday 8 PM ET** (Friday night, Saturday and Sunday daytime are closed).
+- Previously `market_status` called every weekday hour tradeable regardless of the Admin toggle (and Friday night after 8 PM as "Overnight"), while the broker side ignored overnight entirely, so paper logic and live dispatch saw different markets. Now with **Allow extended hours trading off, only 9:30–4:00 ET is tradeable**; with it on, pre-market, after-hours and the overnight session are, and overnight orders go out as limit orders with `extended_hours` as Alpaca requires.
+- Not yet modelled: market holidays (Alpaca skips the overnight session before a full holiday).
 
 ## 🛠 Manual Close now releases shares held by open orders (#89)
 

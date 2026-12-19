@@ -8,7 +8,7 @@ which saturates at ~0.86 and flattens every card to the same number.
 from __future__ import annotations
 
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -20,7 +20,7 @@ sys.path.append(str(Path(__file__).resolve().parents[1]))
 from database.models import (
     Base, InsiderSignal, PriceHistory, ScrapedArticle, SecFiling, TradingOpportunity,
 )
-from routers.trade_list import _rebuild_composite_score
+from routers.trade_list import _rebuild_composite_score, apply_analysis_gate
 
 
 @pytest.fixture()
@@ -72,7 +72,7 @@ def _filings(db, symbol, n=1):
             cik="1234567",
             accession_number=f"0001234567-26-00000{i}",
             form_type="8-K",
-            filing_date=datetime(2026, 1, i + 1, tzinfo=timezone.utc),
+            filing_date=datetime.now(timezone.utc) - timedelta(days=i),
             primary_document_url=f"http://sec.gov/f/{symbol}/{i}",
         ))
     db.add_all(rows)
@@ -190,3 +190,77 @@ def test_insider_size_tiers_scale_score(db):
     assert huge - tiny == 10
     # Scores stay capped at 100.
     assert huge <= 100
+
+
+# ── Evidence age + analysis gate (#99: INBX / TSN scored 70 on HOLD) ────────
+
+def _stale_news(db, symbol, n=3, days_old=30):
+    when = datetime.now(timezone.utc) - timedelta(days=days_old)
+    for i in range(n):
+        content = f"{symbol} valuation debate and analyst recap"
+        db.add(ScrapedArticle(
+            source="rss", url=f"http://example.com/stale/{symbol}/{i}",
+            title=content, summary=content, full_content=content,
+            discovered_at=when, published_at=when,
+        ))
+    db.commit()
+
+
+def test_stale_news_no_longer_unlocks_catalyst_base(db):
+    # Insider + fresh news = 2 sources (base 55+). Same insider + only stale
+    # news must not get the corroboration credit.
+    _insider(db, "FRSH")
+    _news(db, "FRSH", 3)
+    fresh = _rebuild_composite_score(db, "FRSH")
+
+    _insider(db, "OLDY")
+    _stale_news(db, "OLDY", 3)
+    stale = _rebuild_composite_score(db, "OLDY")
+
+    assert fresh is not None and stale is not None
+    assert stale < fresh
+
+
+def test_all_stale_evidence_returns_all_stale_score(db):
+    _stale_news(db, "DEAD", 6, days_old=60)
+    assert _rebuild_composite_score(db, "DEAD") == 15  # trade_list_scoring.all_stale_score
+
+
+def test_stale_insider_buy_is_not_a_catalyst(db):
+    db.add(InsiderSignal(
+        symbol="OLDI", insider_name="A B", insider_title="CEO", value=300000,
+        qty=1000, price=300, trade_date="2020-01-01", filing_date="2020-01-03",
+        unique_key="OLDI|AB|2020-01-01|1000|300",
+    ))
+    db.commit()
+    _news(db, "OLDI", 3)
+    score = _rebuild_composite_score(db, "OLDI")
+    assert score is not None and score <= 50  # social-only cap: insider aged out
+
+
+def test_gate_unrelated_low_confidence_tsn_case():
+    gated, reasons = apply_analysis_gate(70, exposure_type="UNRELATED", signal_type="HOLD", confidence=0.05)
+    assert gated <= 20
+    assert gated == 10  # cap 20, then x0.5 for <35% confidence
+    assert len(reasons) == 2
+
+
+def test_gate_hold_neutral_inbx_case():
+    gated, _ = apply_analysis_gate(70, exposure_type="DIRECT", signal_type="HOLD", confidence=0.6)
+    assert gated == 40
+
+
+def test_gate_leaves_actionable_signal_alone():
+    gated, reasons = apply_analysis_gate(70, exposure_type="DIRECT", signal_type="LONG", confidence=0.8)
+    assert gated == 70 and reasons == []
+
+
+def test_gate_disabled_is_noop():
+    cfg = {"analysis_gate": {"enabled": False}}
+    gated, _ = apply_analysis_gate(70, exposure_type="UNRELATED", signal_type="HOLD", confidence=0.0, cfg=cfg)
+    assert gated == 70
+
+
+def test_gate_unknown_confidence_does_not_scale():
+    gated, _ = apply_analysis_gate(60, exposure_type="DIRECT", signal_type="LONG", confidence=None)
+    assert gated == 60

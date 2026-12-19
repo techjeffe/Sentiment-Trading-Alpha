@@ -345,34 +345,18 @@ def _resolve_underlying_conflicts(
 def market_status(allow_extended_hours: bool = True) -> Dict[str, Any]:
     """Return current market session for display and gate-keeping.
 
-    Supports Alpaca's 24/5 schedule: Sunday 8 PM ET → Friday 8 PM ET.
-    Sessions:
-      - Overnight:  8:00 PM – 4:00 AM ET (wrap-around, starts Sunday evening)
-      - Pre-Market: 4:00 AM – 9:30 AM ET
-      - Regular:    9:30 AM – 4:00 PM ET
-      - After-Hours: 4:00 PM – 8:00 PM ET
+    Schedule lives in services/market_hours.py (Alpaca 23/5: Sunday 8 PM ET to
+    Friday 8 PM ET). Pre-market, after-hours and overnight are only tradeable when
+    extended hours are enabled in Admin; regular hours always are.
     """
+    from services import market_hours as _mh
     now_et = datetime.now(_MARKET_TZ)
-    t = now_et.time()
-    weekday = now_et.weekday()  # Mon=0 … Sun=6
-
-    # ── Weekend: only tradeable during Sunday overnight session ──
-    if weekday >= 5:
-        # Sunday (6) 8 PM – midnight = overnight session for Monday
-        if allow_extended_hours and weekday == 6 and t >= _OVERNIGHT_OPEN:
-            return {"status": "overnight", "label": "Overnight (Sunday)", "tradeable": True}
+    status = _mh.classify(now_et)
+    labels = {"open": "Market Open", "pre-market": "Pre-Market", "after-hours": "After-Hours", "overnight": "Overnight"}
+    if status == "closed":
         return {"status": "closed", "label": "Closed (Weekend)", "tradeable": False}
-
-    # ── Weekday sessions — Alpaca is 24/5, always tradeable ──────
-    if t >= _OVERNIGHT_OPEN or t < _OVERNIGHT_CLOSE:
-        return {"status": "overnight", "label": "Overnight", "tradeable": True}
-    if _EXTENDED_OPEN <= t < _REGULAR_OPEN:
-        return {"status": "pre-market", "label": "Pre-Market", "tradeable": True}
-    if _REGULAR_OPEN <= t <= _REGULAR_CLOSE:
-        return {"status": "open", "label": "Market Open", "tradeable": True}
-    if _REGULAR_CLOSE < t <= _EXTENDED_CLOSE:
-        return {"status": "after-hours", "label": "After-Hours", "tradeable": True}
-    return {"status": "overnight", "label": "Overnight", "tradeable": True}
+    label = "Overnight (Sunday)" if status == "overnight" and now_et.weekday() == 6 else labels[status]
+    return {"status": status, "label": label, "tradeable": _mh.is_tradeable(status, allow_extended_hours)}
 
 
 def _window_active(pos, now: datetime) -> bool:

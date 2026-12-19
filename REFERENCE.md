@@ -118,6 +118,28 @@ Returns whether Ollama is reachable and the active served model.
 
 ---
 
+### `POST /api/v1/alpaca/positions/{symbol}/close`
+
+Manually close one Alpaca position (`?mode=paper|live`). The closing order is written to `alpaca_orders` (so it shows on Trading → Orders and is polled to fill); failures are logged with Alpaca's response body. If Alpaca answers `403 … held_for_orders` (shares reserved by open stop/bracket orders), the endpoint cancels that symbol's open orders, waits up to 5 s, and retries once. If the retry fails the error states how many orders were cancelled and that the position may be unprotected. Response: `{"ok": true, "pending": <bool>, "result": {...}}`.
+
+### `POST /api/v1/alpaca/positions/close-all`
+
+Liquidate every position on one account and cancel all its open orders (`DELETE /v2/positions?cancel_orders=true`). Body: `{"mode": "paper" | "live", "confirm": "CLOSE ALL"}`. `mode` is mandatory and `confirm` must equal `CLOSE ALL` exactly, otherwise `422` / `400` and nothing is sent to Alpaca. Each accepted closing order is logged; per-symbol failures are logged as errors and returned in `failed`. Response: `{"ok", "mode", "closed": [symbols], "failed": [{"symbol","message"}]}`.
+
+## Market Sessions (Alpaca 23/5)
+
+Single source of truth: `backend/services/market_hours.py`, used by both `paper_trading.market_status()` and `alpaca_broker._is_extended_hours_now()`.
+
+| Session (ET) | Window | Tradeable when |
+|---|---|---|
+| Overnight | 20:00 → 04:00 (starts Sun 20:00, ends Fri 20:00) | extended hours enabled; **limit orders only** |
+| Pre-market | 04:00 → 09:30 | extended hours enabled |
+| Regular | 09:30 → 16:00 | always |
+| After-hours | 16:00 → 20:00 | extended hours enabled |
+| Closed | Fri 20:00 → Sun 20:00 | never |
+
+`allow_extended_hours_trading` (Admin → Live Trading & Safety Limits) gates every non-regular session, on weekdays and for the Sunday-evening start. Since Dec 6 2026 five NMS exchanges (Nasdaq, Cboe EDGX, NYSE Arca, MEMX, 24X) join the overnight session from 21:00; the exchanges pause 20:00–21:00 while the overnight ATSs stay open. Overnight orders require `extended_hours=true` with a limit price (the existing extended-hours path in `place_order`) and `day`/`gtc` time in force; day orders are cancelled at 20:00. Not modelled: market holidays (Alpaca has no overnight session the evening before a full holiday).
+
 ## Domain Cookies (Paywalled Sites)
 
 Some RSS sources (e.g. New York Times) are paywalled — Trafilatura extracts only the short RSS blurb instead of the full article. If you have a personal subscription you can inject your login cookies so the scraper fetches the full text.
@@ -295,6 +317,20 @@ The pipeline degrades gracefully — it falls back to sending all articles to St
 - The article classification step (reading all headlines) has been removed — Stage 1 is now fast regardless of article count.
 - Keyword generation results are cached for the server session. Restarting the server will re-generate keywords for custom symbols on the next run.
 - The test only takes a few seconds since it skips RSS ingestion, price fetching, and validation entirely.
+
+---
+
+## Trade List Scoring
+
+The Trade List rating (`TradingOpportunity.score`, 0–100) is built in `routers/trade_list.py`:
+
+1. **Evidence composite** — `_rebuild_composite_score` feeds insider buys, SEC filings, a volume spike and matching news through `aggregate_signals` + `default_score` (`services/scoring/advanced_scorer.py`: catalyst base 50–65, social-only cap 50, insider size bonus up to +10).
+2. **Age filter** — evidence older than `trade_list_scoring.evidence_max_age_days` (`news` 7, `insider` 30, `filing` 14) is dropped before scoring; fresh news carries its real `post_age` (hours) instead of a fixed 24. Unknown age is not penalised. If evidence exists but all of it is stale the rating is `all_stale_score` (15).
+3. **Analysis gate** — `apply_analysis_gate` (after each analysis) uses the analysis's `exposure_type`, signal and confidence (`SentimentScore.exposure_type`, optional/additive): `UNRELATED` → cap `unrelated_cap` (20); else `HOLD` → cap `hold_cap` (40); confidence < `low_confidence_threshold` (0.35) → multiply by `low_confidence_multiplier` (0.5). Disable with `analysis_gate.enabled: false`.
+
+`VERBOSE=1` logs `evidence score → rating` with the gate reasons per symbol.
+
+**Start Trading** (`PUT /api/v1/trade-list/{id}/status` with `status: "trading"`) adds the symbol to `tracked_symbols`/`custom_symbols`, pulls price history, generates proxy terms, then queues a background engine run over the full tracked set (`trigger_source="start_trading"`, portfolio scope). The response includes `engine_analysis_queued`.
 
 ---
 
