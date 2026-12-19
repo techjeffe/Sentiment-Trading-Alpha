@@ -453,7 +453,9 @@ def get_openai_status(
             "reachable": True,
             "openai_root": base_url,
             "configured_model": os.getenv("OPENAI_MODEL", "").strip(),
-            "active_model": available_models[0] if available_models else "",
+            # The model we actually use, never catalog[0] (that is just the
+            # alphabetically-first model, e.g. aion-labs/aion-2.0 on OpenRouter).
+            "active_model": probe_model,
             "available_models": available_models,
             "running_models": [],
             "resolution": "connected" if available_models else "no_models",

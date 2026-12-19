@@ -1,5 +1,10 @@
 # Release Notes
 
+## 🧯 Status checks no longer bill a random OpenRouter model (aion-labs/aion-2.0) (#105)
+
+- **Bug fixed:** the cloud status/Test Connection check verified your key by sending a real 1-token chat request to the *alphabetically first* model in the provider's catalog. On OpenRouter that is `aion-labs/aion-2.0`, so it showed up on your key even though the app never uses it. It also reported that model as the "active" one.
+- The probe now targets only your **configured model** (`openai_model`, or `OPENAI_MODEL`), is **skipped** if none is set, and its result is **cached** (10 min on success, 1 min on failure) so UI polling costs nothing. `active_model` now reports the configured model. Local-backend model listings no longer make chat calls at all (list only).
+
 ## 🎯 Trade List score now respects evidence age and the analysis verdict; Start Trading runs the engine (#99)
 
 - **Bug fixed:** INBX scored 70 with a Neutral/HOLD "stale, already priced" rationale, and TSN scored 70 with `UNRELATED` exposure, 5% confidence and HOLD. The rating counted evidence volume only: news was scored as a fixed 24h old whatever its age, and the analysis verdict never reached the score.
