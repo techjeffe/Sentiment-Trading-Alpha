@@ -134,6 +134,7 @@ type AlpacaAccount = {
 type AlpacaPosition = {
     symbol: string;
     qty: string | number;
+    qty_available?: string | number;
     avg_entry_price: string | number;
     current_price: string | number;
     last_price: string | number;
@@ -701,6 +702,39 @@ function TradingPageContent() {
     };
 
     const [closeNotice, setCloseNotice] = useState<string | null>(null);
+    const [closeAllOpen, setCloseAllOpen] = useState(false);
+    const [closeAllText, setCloseAllText] = useState("");
+    const [closeAllBusy, setCloseAllBusy] = useState(false);
+    const [closeAllError, setCloseAllError] = useState<string | null>(null);
+
+    const handleCloseAllLive = async () => {
+        setCloseAllBusy(true);
+        setCloseAllError(null);
+        try {
+            const res = await fetch("/api/alpaca/positions/close-all", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ mode: "live", confirm: closeAllText }),
+            });
+            const out = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(out.error || "Failed to close positions");
+            setCloseAllOpen(false);
+            setCloseAllText("");
+            const failed: { symbol: string; message: string }[] = out.failed ?? [];
+            setCloseNotice(
+                failed.length
+                    ? `Close-all submitted for ${out.closed?.length ?? 0} position(s). Failed: ${failed.map((f) => `${f.symbol} (${f.message})`).join(", ")}.`
+                    : `Close-all submitted for ${out.closed?.length ?? 0} position(s). Open orders were cancelled. Track fills on this tab.`
+            );
+            setSubTab("orders");
+            await load();
+            await loadAlpaca();
+        } catch (err: any) {
+            setCloseAllError(err.message || "Failed to close positions");
+        } finally {
+            setCloseAllBusy(false);
+        }
+    };
 
     const handleCloseAlpacaPosition = async (symbol: string) => {
         if (!confirm(`Are you sure you want to close the live position for ${symbol}?`)) return;
@@ -1036,31 +1070,50 @@ function TradingPageContent() {
             toolbar={
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div className="flex items-center gap-4 flex-wrap">
-                        {/* Unified Track Selector - Segmented Control */}
-                        <div className="flex items-center bg-slate-800/60 rounded-lg p-1 border border-slate-700/50">
-                            {availableTracks.map((track) => {
-                                const isActive = preferredTrack === track;
-                                return (
+                        {/* One Live | Paper switch; Paper has a Strategy-ledger / Alpaca-paper sub-choice */}
+                        <div className="flex items-center gap-3 flex-wrap">
+                            <div role="tablist" aria-label="Account" className="flex items-center bg-slate-800/60 rounded-lg p-1 border border-slate-700/50">
+                                {availableTracks.includes("alpaca_live") && (
                                     <button
-                                        key={track}
                                         type="button"
-                                        onClick={() => setPreferredTrack(track)}
-                                        className={`
-                                            px-3 py-1.5 text-xs font-medium rounded-md transition-all duration-200
-                                            ${isActive
-                                                ? track === 'strategy_paper'
-                                                    ? 'bg-sky-500/20 text-sky-200 shadow-sm shadow-sky-500/20'
-                                                    : track === 'alpaca_paper'
-                                                        ? 'bg-cyan-500/20 text-cyan-200 shadow-sm shadow-cyan-500/20'
-                                                        : 'bg-rose-500/20 text-rose-200 shadow-sm shadow-rose-500/20'
-                                                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-700/50'
-                                            }
-                                        `}
+                                        role="tab"
+                                        aria-selected={preferredTrack === "alpaca_live"}
+                                        onClick={() => setPreferredTrack("alpaca_live")}
+                                        className={`px-4 py-1.5 text-xs font-bold tracking-wide rounded-md transition-all ${preferredTrack === "alpaca_live" ? "bg-rose-500/25 text-rose-200 shadow-sm shadow-rose-500/20" : "text-slate-400 hover:text-slate-200 hover:bg-slate-700/50"}`}
                                     >
-                                        {trackLabel(track)}
+                                        LIVE
                                     </button>
-                                );
-                            })}
+                                )}
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={preferredTrack !== "alpaca_live"}
+                                    onClick={() => {
+                                        if (preferredTrack === "alpaca_live") {
+                                            setPreferredTrack(availableTracks.includes("alpaca_paper") ? "alpaca_paper" : "strategy_paper");
+                                        }
+                                    }}
+                                    className={`px-4 py-1.5 text-xs font-bold tracking-wide rounded-md transition-all ${preferredTrack !== "alpaca_live" ? "bg-sky-500/20 text-sky-200 shadow-sm shadow-sky-500/20" : "text-slate-400 hover:text-slate-200 hover:bg-slate-700/50"}`}
+                                >
+                                    PAPER
+                                </button>
+                            </div>
+                            {preferredTrack !== "alpaca_live" && availableTracks.filter((t) => t !== "alpaca_live").length > 1 && (
+                                <div role="tablist" aria-label="Paper source" className="flex items-center gap-1 text-xs">
+                                    {availableTracks.filter((t) => t !== "alpaca_live").map((track) => (
+                                        <button
+                                            key={track}
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={preferredTrack === track}
+                                            onClick={() => setPreferredTrack(track)}
+                                            className={`px-2.5 py-1 rounded-md font-medium ${preferredTrack === track ? "bg-slate-700 text-white" : "text-slate-400 hover:text-slate-200"}`}
+                                        >
+                                            {track === "alpaca_paper" ? "Alpaca paper" : "Strategy ledger"}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
                         </div>
                         <div className="flex items-center gap-1" role="tablist" aria-label="Trading sections">
                             {([
@@ -1147,6 +1200,15 @@ function TradingPageContent() {
                                         <Activity size={14} className="text-rose-400" />
                                         <p className="text-sm font-semibold text-white">Live Open Positions</p>
                                         <span className="ml-auto text-xs text-slate-400">{alpacaLivePositions.length} position{alpacaLivePositions.length !== 1 ? "s" : ""}</span>
+                                        {alpacaLivePositions.length > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => { setCloseAllError(null); setCloseAllText(""); setCloseAllOpen(true); }}
+                                                className="rounded border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs font-semibold text-rose-300 hover:bg-rose-500/25 transition-colors"
+                                            >
+                                                Close all positions
+                                            </button>
+                                        )}
                                     </div>
                                     {alpacaLivePositions.length > 0 ? (
                                         <div className="overflow-x-auto">
@@ -1172,13 +1234,25 @@ function TradingPageContent() {
                                                         const { pnl: pnlNum, pct: pnlPct } = calculateUnrealizedPnlForLive(pos, livePrice);
                                                         const displayPrice = livePrice ?? toNumber(pos.current_price);
                                                         const sideLower = String(pos.side || "").toLowerCase();
+                                                        const qtyAvail = toNumber(pos.qty_available);
+                                                        const heldShares = qtyNum != null && qtyAvail != null && qtyAvail < qtyNum - 1e-6 ? qtyNum - qtyAvail : null;
                                                         return (
                                                             <tr key={i} className="border-b border-white/4 hover:bg-white/4 transition-colors">
                                                                 <td className="px-4 py-3 font-semibold text-white">{pos.symbol}</td>
                                                                 <td className="px-4 py-3">
                                                                     <span className={`rounded px-1.5 py-0.5 text-xs font-semibold uppercase ${sideLower === "long" ? "bg-emerald-500/15 text-emerald-300" : "bg-red-500/15 text-red-300"}`}>{sideLower}</span>
                                                                 </td>
-                                                                <td className="px-4 py-3 text-right font-mono text-slate-300">{qtyNum != null ? qtyNum.toFixed(4) : "—"}</td>
+                                                                <td className="px-4 py-3 text-right font-mono text-slate-300">
+                                                                    {qtyNum != null ? qtyNum.toFixed(4) : "—"}
+                                                                    {heldShares != null && (
+                                                                        <span
+                                                                            className="ml-2 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300 font-sans"
+                                                                            title={`${heldShares.toFixed(6)} shares are reserved by open orders (stop / bracket legs). Close will cancel those orders first.`}
+                                                                        >
+                                                                            held
+                                                                        </span>
+                                                                    )}
+                                                                </td>
                                                                 <td className="px-4 py-3 text-right font-mono text-slate-300">{entryNum != null ? `$${entryNum.toFixed(2)}` : "—"}</td>
                                                                 <td className="px-4 py-3 text-right font-mono text-slate-300">{currentNum != null ? `$${currentNum.toFixed(2)}` : "—"}</td>
                                                                 <td className="px-4 py-3 text-right font-mono text-slate-300">
@@ -1672,6 +1746,38 @@ function TradingPageContent() {
                         </div>
                     </div>
                 )}
+            {closeAllOpen && (
+                <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Close all live positions">
+                    <div className="w-full max-w-md rounded-xl border border-rose-500/40 bg-slate-900 p-5 space-y-4">
+                        <h2 className="text-sm font-semibold text-white">Close ALL live positions?</h2>
+                        <p className="text-xs text-slate-300">
+                            This cancels every open order on your <strong className="text-rose-300">LIVE</strong> Alpaca account (including stop-losses) and submits market orders to sell all {alpacaLivePositions.length} positions: {alpacaLivePositions.map((p) => p.symbol).join(", ")}.
+                            Outside regular hours the orders queue until the next session. It cannot be undone once orders fill.
+                        </p>
+                        <label className="block text-xs text-slate-400">
+                            Type <span className="font-mono text-rose-300">CLOSE ALL</span> to confirm
+                            <input
+                                autoFocus
+                                value={closeAllText}
+                                onChange={(e) => setCloseAllText(e.target.value)}
+                                className="mt-1 w-full rounded-md border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white focus:border-rose-500 focus:outline-none"
+                            />
+                        </label>
+                        {closeAllError && <p className="text-xs text-red-300">{closeAllError}</p>}
+                        <div className="flex justify-end gap-2">
+                            <button type="button" onClick={() => setCloseAllOpen(false)} className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800">Cancel</button>
+                            <button
+                                type="button"
+                                disabled={closeAllText !== "CLOSE ALL" || closeAllBusy}
+                                onClick={handleCloseAllLive}
+                                className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-40"
+                            >
+                                {closeAllBusy ? "Closing…" : "Close all live positions"}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
             {resetDialogOpen && (
                 <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Reset strategy paper history">
                     <div className="w-full max-w-md rounded-xl border border-red-500/30 bg-slate-900 p-5 space-y-4">

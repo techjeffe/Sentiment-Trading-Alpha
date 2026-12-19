@@ -1,5 +1,12 @@
 # Release Notes
 
+## 🎨 UI/UX pass: Admin by task, one Live|Paper switch, Close all, held-shares badge, Needs attention (#97)
+
+- **Admin** is regrouped by task: Setup (Models & Providers, Symbols & Feeds) · Strategy (Risk Profile & Pipeline, Entry/Exit & Sizing Rules) · Safety & Live (Live Trading & Safety Limits) · Automation & Alerts. New **Find a setting** search (matches field names, e.g. "stop loss", "telegram"), **LIVE** badges on sections that can change real-money behaviour, and an amber **unsaved-changes count per section**. Section ids and Save/Discard/typed-`LIVE` behaviour are unchanged.
+- **Trading**: one **LIVE | PAPER** switch (Paper has Alpaca paper / Strategy ledger). A **HELD** badge on positions whose shares are reserved by open orders (`qty_available < qty`), so a Close that needs to release stops is visible beforehand. **Close all positions** on the Live table: cancels open orders and sells everything, behind a typed `CLOSE ALL` dialog; new `POST /alpaca/positions/close-all` enforces mode + the phrase server-side and logs every order.
+- **Dashboard** gains **Needs attention**: tripped circuit breaker, live dispatch errors (last 7 days), orphaned orders, live orders that failed in the last 24h, Trade List items awaiting review, each linking to the fix. Older unacknowledged dispatch errors (138 from September) are no longer surfaced.
+- README (Trading page, Admin layout, Market Hours) and REFERENCE (close endpoints, 23/5 session table) updated.
+
 ## 🎨 Trading page: live shows only live, positions under the chart, equity range picker (#95)
 
 - **Equity range picker** on the broker equity charts: **7D** (minimum), **30D** (default), **1Y**, **Max**. Max/1Y trim the zero-equity padding Alpaca returns before the account was funded; long ranges show the year in the tooltip.
