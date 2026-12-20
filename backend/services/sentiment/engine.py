@@ -1676,8 +1676,10 @@ class SentimentEngine:
         }
         if response_schema is not None:
             payload["guided_json"] = response_schema
+            payload["json_schema"] = response_schema  # llama.cpp llama-server (ignores guided_json)
         elif force_json:
             payload["response_format"] = {"type": "json_object"}
+            payload["json_schema"] = {"type": "object"}  # llama.cpp llama-server
 
         start_time = time.time()
         response = None
