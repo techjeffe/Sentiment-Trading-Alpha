@@ -1,5 +1,10 @@
 # Release Notes
 
+## ⏱️ Auto-run no longer re-runs every minute (#135)
+
+- The auto-run scheduler never recorded its own start and completion, so after the last recorded run was older than `auto_run_interval_minutes` it ran again on every 60 s loop (observed: a 15 min interval, next run one minute after the previous finished). With paper or live execution on, that would have meant an order attempt per minute during market hours.
+- It now records each run (success or failure), so runs, including failed ones, are spaced by the configured interval. Verified live: consecutive runs 15 min apart.
+
 ## 🖥️ Local llama.cpp servers now work with the vLLM backend (#131, #133)
 
 - **Valid JSON from llama.cpp (#131):** the `vllm` backend now also sends `json_schema`. llama.cpp's `llama-server` ignores `guided_json` and `response_format` and answered in prose, so every analysis failed with "Model did not return valid JSON". Real vLLM ignores the extra field.
