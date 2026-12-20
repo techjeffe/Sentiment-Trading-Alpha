@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -28,6 +29,7 @@ from schemas.analysis import ModelInputDebug, ModelInputArticle
 from services.data_ingestion.market_validation import MarketValidationClient
 from services.data_ingestion.yfinance_client import PriceClient
 from services.ollama import get_ollama_status
+from services.sentiment.article_filters import filter_commentary_posts
 from services.sentiment.engine import SentimentEngine, SentimentAnalysisResponse
 from services.sentiment.prompts import (
     BUILTIN_IDENTITY_TERMS,
@@ -194,6 +196,13 @@ class SentimentService:
         Falls back to single-stage (model_name) when orchestration models are not configured.
         """
         now = _coerce_utc_ts(now_ts) or datetime.now(timezone.utc)
+        # Evergreen opinion/"theory" pieces (price predictions, "Is X a buy?") carry no event: drop them
+        # before matching and analysis (issue #122). Patterns are in logic_config article_filters.
+        posts, commentary_info = filter_commentary_posts(
+            posts, (LOGIC.get("article_filters") or {}).get("exclude_commentary")
+        )
+        if commentary_info["excluded"] and os.getenv("VERBOSE"):
+            print(f"[commentary] excluded {commentary_info['excluded']} article(s); patterns={commentary_info['by_pattern']}")
         effective_prior_ts = self._resolve_prior_run_ts(
             db=db,
             prior_run_ts=prior_run_ts,
@@ -597,6 +606,7 @@ class SentimentService:
             },
             "aggregated_news_length": len(aggregated),
             "analysis_article_count": len(analysis_posts),
+            "commentary_excluded": commentary_info,
             "stage1": {
                 **self._build_stage1_trace(posts, analysis_posts, proxy_terms_by_symbol),
                 "keyword_generation_trace_by_symbol": keyword_generation_trace_by_symbol,

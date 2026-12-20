@@ -446,6 +446,27 @@
       "low_confidence_multiplier": 0.5
     }
   },
+  "article_filters": {
+    "exclude_commentary": {
+      "_comment": "Issue #122: drop evergreen opinion/theory articles (price predictions, Is X a buy?, X vs Y, stock-pick lists) by title before entity matching and analysis. Case-insensitive regexes; edit freely. Set enabled=false to turn off.",
+      "enabled": true,
+      "title_patterns": [
+        "\\bprice prediction\\b",
+        "\\bis [\\w.&' -]{1,40}? (stock |shares )?(a|an) (good )?(buy|sell|bargain|value)\\b",
+        "\\bshould you (buy|sell|invest|own|hold)\\b",
+        "\\bbuy,? sell,? or hold\\b",
+        "\\b(buy|hold)( and hold)? forever\\b",
+        "\\bvs\\.?\\s.*\\b(which|better|winner|metric)\\b",
+        "\\bbetter (buy|stock|investment|ai stock)\\b",
+        "\\bhistory says\\b",
+        "\\bwhat happens to .{1,40} in (january|february|march|april|may|june|july|august|september|october|november|december)\\b",
+        "\\bstocks?\\b.*\\bcan (outperform|beat the market|soar|double|triple)\\b",
+        "\\bstocks? to (buy|own|hold)\\b",
+        "\\bstack up\\b",
+        "\\bthe (bull|bear)? ?case for\\b"
+      ]
+    }
+  },
   "archive_replay": {
     "_comment": "Settings for scripts/seed_from_archive.py (issue #117 Part B). Costs are round-trip % of notional (0 = commission-free, per the maintainer; spread/slippage is not modelled); the report prints results at 1x and 2x. They never affect live trading.",
     "benchmark": "QQQ",
