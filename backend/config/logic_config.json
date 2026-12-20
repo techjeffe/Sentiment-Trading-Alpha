@@ -468,6 +468,13 @@
     }
   },
   "entity_linking": {
+    "identity_validation": {
+      "_comment": "Issue #128: identity terms proposed by the model that have no company-name token must co-occur with the company in at least min_cooccurrence_ratio of the archive articles that contain them (judged only when >= min_support articles contain them). Failures are demoted to context terms.",
+      "enabled": true,
+      "min_support": 8,
+      "min_cooccurrence_ratio": 0.5,
+      "corpus_sample": 15000
+    },
     "direct_demotion": {
       "_comment": "Issue #124: demote market wraps, mover/list pieces and passing mentions from DIRECT to INDIRECT. require_head_mention: the identity term must be in the title or summary. wrap_title_patterns: regexes on the title (patterns containing [A-Z] are case-sensitive). Set enabled=false to restore the #122 behaviour.",
       "enabled": true,

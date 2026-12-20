@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import asyncio
+import os
 from typing import Any, Dict, List
 
 from sqlalchemy.orm import Session
@@ -106,11 +107,33 @@ async def generate_proxy_terms_for_symbol(
     if sym in TICKER_PROXY_MAP:
         return {"symbol": sym, "terms": [], "identity_terms": [], "trace": trace}
 
+    context_terms = _normalize_terms(list(result.get("context_terms") or []))
+    identity_terms = _normalize_terms(list(result.get("identity_terms") or []))
+
+    # #128: demote generic category phrases ("memory chips") that rarely co-occur with the company.
+    demoted_identity: List[Dict[str, Any]] = []
+    if identity_terms and company_name:
+        try:
+            from config.logic_loader import LOGIC
+            from services.sentiment.identity_validation import load_archive_texts, validate_identity_terms
+
+            vcfg = dict((LOGIC.get("entity_linking") or {}).get("identity_validation") or {})
+            if bool(vcfg.get("enabled", True)):
+                texts = await asyncio.to_thread(load_archive_texts, int(vcfg.get("corpus_sample", 15000)))
+                identity_terms, demoted_identity = validate_identity_terms(identity_terms, company_name, texts, vcfg)
+                if demoted_identity:
+                    context_terms = _normalize_terms(context_terms + [d["term"] for d in demoted_identity])
+                    trace["demoted_identity_terms"] = demoted_identity
+                    if os.getenv("VERBOSE"):
+                        print(f"[identity-validation] {sym}: demoted {[(d['term'], d['ratio']) for d in demoted_identity]}")
+        except Exception as exc:  # validation is best-effort; never block term generation
+            trace["identity_validation_error"] = str(exc)[:200]
+
     # Only a real LLM generation is worth persisting; strict/fallback modes carry no terms.
     return {
         "symbol": sym,
-        "terms": _normalize_terms(list(result.get("context_terms") or [])),
-        "identity_terms": _normalize_terms(list(result.get("identity_terms") or [])),
+        "terms": context_terms,
+        "identity_terms": identity_terms,
         "mode": result.get("mode"),
         "trace": trace,
     }
