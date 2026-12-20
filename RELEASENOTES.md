@@ -1,5 +1,18 @@
 # Release Notes
 
+## 📰 Opinion and "theory" articles are now ignored (#122)
+
+- Evergreen pieces such as price predictions, "Is X a buy?", "Should you buy...", "X vs. Y: which is the better buy", "History says..." and "N stocks to buy" are dropped by title before entity matching and analysis. They name a company but carry no event.
+- Patterns are editable in `logic_config.json` under `article_filters.exclude_commentary` (`enabled`, `title_patterns`). Excluded counts and patterns appear in the analysis trace and with `VERBOSE=1`.
+- About 5% of archived articles are excluded. On the 200 human-labelled pairs the filter removed 12 not-relevant and 2 indirectly-relevant pairs and none that were directly about the company.
+
+## 🔬 Archive replay is now valid, with placebos; the sentiment signal shows no edge (#117 Part B)
+
+- **Replay fixes:** real article discovery times (no look-ahead), no pricing before a symbol lists, one chronological position ledger across decision times (restored on resume), flips no longer double-count, stops fill at a gap open, the entry bar's high/low count, 1d/3d/1w use trading sessions, and `n_posts` is recorded.
+- **Report:** benchmark-adjusted returns, cross-sectional rank IC, Newey-West and day-clustered t-statistics, base rates beside hit rates, costs at 1x/2x (default 0, commission-free), and placebos (long everything, random entry, shuffled scores). `--apply` refuses to change thresholds while a placebo fails. New `resimulate` re-prices an old seed DB without the model; `--policy lean` trades every lean for analysis.
+- **Result on development data (Jun-Sep 2026, not out-of-sample):** with the fixes and correct entity linking, neither Plutus nor Qwen shows a direction signal. Trading every call averages -0.21% (Plutus) and -0.16% (Qwen) per trade at zero cost, no better than buying everything (-0.19%), and beats only 14% of random entries. **Do not trade real money on this signal;** forward paper trading is the next test.
+- **Entity-linking human labels (200 pairs):** DIRECT precision 62% (24% counting only articles directly about the company), below the 90% target. Remaining false positives are mostly market wraps and stock lists that mention a company in passing. Tracked in a follow-up issue.
+
 ## 🧪 Archive seed script and optional soft-directional scoring, both inert by default (#116)
 
 - Adds `backend/scripts/seed_from_archive.py` (developer tool; replays the stored news archive on local Ollama, live DB opened read-only) and `sentiment_scoring.soft_directional` (default **off**: a HOLD keeps its signed lean so the per-symbol entry gate decides). No live behaviour changes.
