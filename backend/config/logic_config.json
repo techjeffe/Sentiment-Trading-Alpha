@@ -271,6 +271,10 @@
     "policy_signal_threshold": 0.45,
     "direction_confidence_min": 0.55,
     "directional_score_min_magnitude": 0.15,
+    "soft_directional": {
+      "enabled": false,
+      "min_magnitude": 0.05
+    },
     "impact_severity_high": 0.7,
     "impact_severity_medium": 0.4,
     "bluster_detection_threshold": -0.15,

@@ -56,3 +56,6 @@ backend.log
 # Private planning docs — not for public repo
 ALPACA_TRADING_PLAN.md
 CLAUDE.md
+archive_seed.db
+archive_seed.db-*
+archive_seed_*.db
