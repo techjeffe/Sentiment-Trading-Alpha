@@ -466,6 +466,7 @@
         "\\bthe (bull|bear)? ?case for\\b"
       ]
     }
+  },
   "archive_replay": {
     "_comment": "Settings for scripts/seed_from_archive.py (issue #117 Part B). Costs are round-trip % of notional (0 = commission-free, per the maintainer; spread/slippage is not modelled); the report prints results at 1x and 2x. They never affect live trading.",
     "benchmark": "QQQ",
