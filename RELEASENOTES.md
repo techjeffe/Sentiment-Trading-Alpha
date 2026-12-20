@@ -1,5 +1,11 @@
 # Release Notes
 
+## 🖥️ Local llama.cpp servers now work with the vLLM backend (#131, #133)
+
+- **Valid JSON from llama.cpp (#131):** the `vllm` backend now also sends `json_schema`. llama.cpp's `llama-server` ignores `guided_json` and `response_format` and answered in prose, so every analysis failed with "Model did not return valid JSON". Real vLLM ignores the extra field.
+- **One request at a time to local servers (#133):** `vllm` and `omlx` now obey `ollama_parallel_slots` (default 1), like Ollama. Previously the app fired all Stage 1/2 calls at once at a single-slot server and the later ones hit the 180 s client timeout. Only the cloud `openai` backend stays unlimited. If you run a vLLM server that batches requests, raise `ollama_parallel_slots` in Admin.
+- Operational note: with a slow local model a full run needs more than the old `ANALYSIS_MAX_SECONDS=300` in `.env`; the example value is unchanged, set it to what your hardware needs.
+
 ## 🧪 News risk filters tested: none helps (#121)
 
 - New developer script `backend/scripts/risk_filter_eval.py` tests five pre-registered filters (bearish lean, high bluster, earnings event, policy event, no matched news) against random filters on the long-everything baseline, for both Plutus and Qwen runs.
