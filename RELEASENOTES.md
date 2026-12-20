@@ -1,5 +1,11 @@
 # Release Notes
 
+## 🧪 Archive seed script and optional soft-directional scoring, both inert by default (#116)
+
+- Adds `backend/scripts/seed_from_archive.py` (developer tool; replays the stored news archive on local Ollama, live DB opened read-only) and `sentiment_scoring.soft_directional` (default **off**: a HOLD keeps its signed lean so the per-symbol entry gate decides). No live behaviour changes.
+- **Do not apply seeded thresholds yet.** The replay's measured results (profit factor 0.47) came from a replay with look-ahead and pricing defects; the fixes are #117 Part B.
+- Fixed `.gitignore` (a broken line stopped `CLAUDE.md` being ignored).
+
 ## 🔗 Entity linking overhaul: news is matched to companies, not guessed keywords (#117 Part A)
 
 - **Bug fixed:** stored proxy terms described the wrong companies (AMR got airline and chip terms, NOW and NET matched the words "now" and "net income", SGI and MKC got AI-chip terms). Keyword generation only saw the ticker, so the model guessed.
