@@ -342,6 +342,9 @@ class AppConfig(Base):
     # ISO8601 timestamp per symbol of when its proxy terms were last generated —
     # drives the 30-day TTL recheck in ensure_symbol_proxy_terms_fresh().
     symbol_proxy_terms_generated_at = Column(JSON, nullable=False, default={})
+    # Per-symbol provenance for proxy terms (#117): {sym: {schema_version, source: generated|manual,
+    # identity_terms, company_name, description, legacy_terms}}. symbol_proxy_terms holds the CONTEXT terms.
+    symbol_proxy_terms_meta = Column(JSON, nullable=False, default={})
     # EDGAR CIK cache: ticker → 10-digit zero-padded CIK string.
     # Populated once per symbol via EdgarClient.get_cik_for_ticker().
     symbol_edgar_ciks = Column(JSON, nullable=False, default={})

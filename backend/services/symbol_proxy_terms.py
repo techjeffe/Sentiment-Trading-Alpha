@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import asyncio
 from typing import Any, Dict, List
 
 from sqlalchemy.orm import Session
@@ -22,19 +23,68 @@ def _normalize_terms(terms: List[str]) -> List[str]:
     return normalized
 
 
+PROXY_TERMS_SCHEMA_VERSION = 2
+
+
+def _meta_for(config: Any, sym: str) -> Dict[str, Any]:
+    meta = dict(getattr(config, "symbol_proxy_terms_meta", {}) or {})
+    entry = meta.get(sym)
+    return dict(entry) if isinstance(entry, dict) else {}
+
+
+async def resolve_symbol_identity(config: Any, sym: str) -> Dict[str, str]:
+    """Company name + one-line description for a ticker.
+
+    Order: user alias (symbol_company_aliases) -> identity cached in symbol_proxy_terms_meta
+    -> ticker_info lookup (network, off the event loop). Returns empty strings when nothing
+    resolves; callers then use strict ticker matching and never ask the model to guess.
+    """
+    from services.ticker_info import get_business_description, get_company_name
+
+    aliases = dict(getattr(config, "symbol_company_aliases", {}) or {})
+    meta = _meta_for(config, sym)
+    name = str(aliases.get(sym) or meta.get("company_name") or "").strip()
+    desc = str(meta.get("description") or "").strip()
+    if not name:
+        name = str(await asyncio.to_thread(get_company_name, sym) or "").strip()
+    if name and not desc:
+        desc = str(await asyncio.to_thread(get_business_description, sym) or "").strip()
+    return {"company_name": name, "description": desc}
+
+
+def build_symbol_identity_map(config: Any, symbols: List[str]) -> Dict[str, Dict[str, Any]]:
+    """Per-symbol identity info for Stage 1/2 from stored config only (no network)."""
+    aliases = dict(getattr(config, "symbol_company_aliases", {}) or {})
+    out: Dict[str, Dict[str, Any]] = {}
+    for raw in symbols:
+        sym = str(raw or "").upper().strip()
+        if not sym:
+            continue
+        meta = _meta_for(config, sym)
+        out[sym] = {
+            "company_name": str(aliases.get(sym) or meta.get("company_name") or "").strip(),
+            "description": str(meta.get("description") or "").strip(),
+            "identity_terms": [str(t).lower() for t in (meta.get("identity_terms") or []) if str(t).strip()],
+        }
+    return out
+
+
 async def generate_proxy_terms_for_symbol(
     *,
     symbol: str,
     model_name: str,
     force_refresh: bool = False,
+    company_name: str = "",
+    description: str = "",
 ) -> Dict[str, Any]:
     """
-    Generate proxy terms for one symbol using existing Stage 1 logic.
-    Returns normalized terms and trace metadata for UI notices/debug.
+    Generate identity + context terms for one symbol using existing Stage 1 logic.
+    `terms` is the CONTEXT list (what app_config.symbol_proxy_terms stores);
+    `identity_terms` is stored in symbol_proxy_terms_meta.
     """
     sym = str(symbol or "").upper().strip()
     if not sym:
-        return {"symbol": "", "terms": [], "trace": {"mode": "invalid", "error": "empty symbol"}}
+        return {"symbol": "", "terms": [], "identity_terms": [], "trace": {"mode": "invalid", "error": "empty symbol"}}
 
     engine = SentimentEngine(model_name=model_name)
 
@@ -47,15 +97,23 @@ async def generate_proxy_terms_for_symbol(
         except Exception:
             pass
 
-    terms = await engine._generate_symbol_keywords(sym, model_name)
-    normalized_terms = _normalize_terms(list(terms or []))
+    result = await engine._generate_symbol_terms(
+        sym, model_name, company_name=company_name, description=description
+    )
     trace = dict(_keyword_trace_cache.get(sym) or {})
 
     # Built-ins are static and should not be persisted in config.
     if sym in TICKER_PROXY_MAP:
-        return {"symbol": sym, "terms": [], "trace": trace}
+        return {"symbol": sym, "terms": [], "identity_terms": [], "trace": trace}
 
-    return {"symbol": sym, "terms": normalized_terms, "trace": trace}
+    # Only a real LLM generation is worth persisting; strict/fallback modes carry no terms.
+    return {
+        "symbol": sym,
+        "terms": _normalize_terms(list(result.get("context_terms") or [])),
+        "identity_terms": _normalize_terms(list(result.get("identity_terms") or [])),
+        "mode": result.get("mode"),
+        "trace": trace,
+    }
 
 
 async def ensure_symbol_proxy_terms_fresh(
@@ -78,6 +136,10 @@ async def ensure_symbol_proxy_terms_fresh(
     """
     symbol_proxy_terms: Dict[str, List[str]] = dict(getattr(config, "symbol_proxy_terms", {}) or {})
     generated_at_map: Dict[str, str] = dict(getattr(config, "symbol_proxy_terms_generated_at", {}) or {})
+    meta_map: Dict[str, Dict[str, Any]] = {
+        str(k).upper(): dict(v) for k, v in (getattr(config, "symbol_proxy_terms_meta", {}) or {}).items()
+        if isinstance(v, dict)
+    }
     now = datetime.now(timezone.utc)
     changed = False
 
@@ -90,6 +152,10 @@ async def ensure_symbol_proxy_terms_fresh(
         generated_at_raw = generated_at_map.get(sym)
 
         stale = force or not existing_terms
+        # User-entered terms are never regenerated by the TTL (only by an explicit force).
+        manual = (meta_map.get(sym) or {}).get("source") == "manual"
+        if manual and not force:
+            stale = False
         if not stale:
             if not generated_at_raw:
                 # Terms exist from before this TTL tracking existed — trust them
@@ -108,20 +174,36 @@ async def ensure_symbol_proxy_terms_fresh(
         if not stale or not model_name:
             continue
 
+        identity = await resolve_symbol_identity(config, sym)
+        if not identity["company_name"]:
+            print(f"[proxy-terms] {sym}: no company name resolved; skipping generation, strict ticker matching applies")
+            continue
         result = await generate_proxy_terms_for_symbol(
             symbol=sym,
             model_name=model_name,
             force_refresh=force,
+            company_name=identity["company_name"],
+            description=identity["description"],
         )
         terms = list(result.get("terms") or [])
-        if terms:
+        identity_terms = list(result.get("identity_terms") or [])
+        if terms or identity_terms:
             symbol_proxy_terms[sym] = terms
             generated_at_map[sym] = now.isoformat()
+            meta_map[sym] = {
+                **meta_map.get(sym, {}),
+                "schema_version": PROXY_TERMS_SCHEMA_VERSION,
+                "source": "generated",
+                "company_name": identity["company_name"],
+                "description": identity["description"],
+                "identity_terms": identity_terms,
+            }
             changed = True
 
     if changed:
         config.symbol_proxy_terms = symbol_proxy_terms
         config.symbol_proxy_terms_generated_at = generated_at_map
+        config.symbol_proxy_terms_meta = meta_map
         db.add(config)
         db.commit()
 

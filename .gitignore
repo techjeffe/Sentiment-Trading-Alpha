@@ -59,3 +59,6 @@ CLAUDE.md
 archive_seed.db
 archive_seed.db-*
 archive_seed_*.db
+# #117 human-labelling export (contains article text)
+entity_labels_117/
+entity_labels_117_v2/

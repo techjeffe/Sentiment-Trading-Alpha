@@ -25,7 +25,12 @@ from services.app_config import (
 from services.ollama import get_ollama_status
 from services.paper_trading import close_positions_for_removed_symbols
 from services.remote_snapshot import trigger_remote_snapshot_delivery
-from services.symbol_proxy_terms import ensure_symbol_proxy_terms_fresh, generate_proxy_terms_for_symbol
+from services.symbol_proxy_terms import (
+    PROXY_TERMS_SCHEMA_VERSION,
+    ensure_symbol_proxy_terms_fresh,
+    generate_proxy_terms_for_symbol,
+    resolve_symbol_identity,
+)
 from services.secret_store import (
     get_telegram_credentials,
     clear_telegram_secrets,
@@ -355,20 +360,37 @@ async def refresh_custom_symbol_keywords(
         raise HTTPException(status_code=400, detail=f"Symbols are not configured as custom: {', '.join(invalid)}")
 
     symbol_proxy_terms = dict(getattr(config, "symbol_proxy_terms", {}) or {})
+    meta_map = {str(k).upper(): dict(v) for k, v in (getattr(config, "symbol_proxy_terms_meta", {}) or {}).items() if isinstance(v, dict)}
     traces: Dict[str, Dict[str, Any]] = {}
     for symbol in symbols:
+        identity = await resolve_symbol_identity(config, symbol)
+        if not identity["company_name"]:
+            traces[symbol] = {"mode": "strict_ticker", "error": "no company name resolved; set a company alias first"}
+            continue
         result = await generate_proxy_terms_for_symbol(
             symbol=symbol,
             model_name=extraction_model,
             force_refresh=True,
+            company_name=identity["company_name"],
+            description=identity["description"],
         )
         normalized_symbol = str(result.get("symbol") or symbol).upper().strip()
         terms = list(result.get("terms") or [])
-        if normalized_symbol and terms:
+        identity_terms = list(result.get("identity_terms") or [])
+        if normalized_symbol and (terms or identity_terms):
             symbol_proxy_terms[normalized_symbol] = terms
+            meta_map[normalized_symbol] = {
+                **meta_map.get(normalized_symbol, {}),
+                "schema_version": PROXY_TERMS_SCHEMA_VERSION,
+                "source": "generated",
+                "company_name": identity["company_name"],
+                "description": identity["description"],
+                "identity_terms": identity_terms,
+            }
         traces[normalized_symbol] = dict(result.get("trace") or {})
 
     config.symbol_proxy_terms = symbol_proxy_terms
+    config.symbol_proxy_terms_meta = meta_map
     db.add(config)
     db.commit()
     db.refresh(config)

@@ -37,7 +37,6 @@ TICKER_PROXY_MAP: dict[str, list[str]] = {
         "nasdaq", "tech sector", "technology stocks", "semiconductors",
         "chips", "AI", "artificial intelligence", "megacap tech",
         "cloud computing", "data center", "software", "big tech",
-        "antitrust", "data privacy", "interest rate", "rate cut", "rate hike",
         "apple", "microsoft", "nvidia", "google", "meta", "amazon",
     ],
     "SPY": [
@@ -46,6 +45,20 @@ TICKER_PROXY_MAP: dict[str, list[str]] = {
         "interest rates", "Federal Reserve", "Fed", "employment",
         "earnings season", "credit spread", "tariff", "trade war", "fiscal",
     ],
+}
+
+
+# Identity terms for the built-in instruments: text that is about the instrument
+# or its underlying asset itself. Everything else in TICKER_PROXY_MAP is context
+# (sector / macro / supplier language) and can never make a match DIRECT.
+# QQQ/SPY are index ETFs, so only the index/fund names are identity; the sector
+# and macro vocabulary is context. (#117)
+BUILTIN_IDENTITY_TERMS: dict[str, list[str]] = {
+    "USO": ["uso", "united states oil fund", "oil", "crude", "crude oil", "wti", "brent",
+            "petroleum", "opec", "barrel", "oil supply", "oil production"],
+    "IBIT": ["ibit", "ishares bitcoin trust", "bitcoin", "btc", "spot bitcoin etf", "halving"],
+    "QQQ": ["qqq", "invesco qqq", "nasdaq 100", "nasdaq"],
+    "SPY": ["spy", "spdr s and p 500", "s and p 500", "s and p500"],
 }
 
 
@@ -151,6 +164,224 @@ def post_matches_symbol_proxy_terms(
         return term_matches_blob(sym_upper.lower(), blob)
     return matches_proxy_terms(blob, expanded_terms)
 
+# ── Entity linking (#117) ────────────────────────────────────────────────────
+# A match is IDENTITY when the article names the company, one of its products, or
+# the ticker in an unambiguous form. A match is CONTEXT when only sector / supplier /
+# macro vocabulary hit. Only IDENTITY matches may be DIRECT.
+
+# Tickers that are ordinary English words. Bare-ticker matching is never allowed for
+# these: they need the company name or an explicit ticker form such as
+# "(NYSE:NET)", "$NOW" or "NASDAQ: NOW", checked against the original-case text.
+AMBIGUOUS_TICKERS: frozenset[str] = frozenset({
+    "A", "ALL", "ARE", "BE", "BIG", "CAN", "CAR", "CARE", "CASH", "CAT", "COST", "DAY", "DOW",
+    "EAT", "EDIT", "ELF", "FAST", "FIVE", "FOR", "FREE", "FUN", "GOLD", "GOOD", "HAS", "HE",
+    "HOME", "HOPE", "HUGE", "IT", "JOB", "KEY", "LOVE", "LOW", "MAIN", "MAR", "MET", "META", "NET",
+    "NEW", "NEXT", "NOW", "ON", "ONE", "OPEN", "OUT", "PEAK", "PLAY", "POST", "PRO", "REAL",
+    "RUN", "SAFE", "SEE", "SO", "SPOT", "STAR", "TRUE", "TWO", "UNIT", "UP", "USE", "WELL",
+    "WIN", "WORK", "YOU",
+})
+
+_EXCHANGE_PREFIX = (
+    r"(?:NYSE(?:\s*American|\s*Arca|ARCA)?|NASDAQ(?:\s*(?:GS|GM|CM))?|NasdaqGS|NasdaqGM|NasdaqCM"
+    r"|AMEX|BATS|CBOE|OTC(?:MKTS|QX|QB)?|TSX|LSE)"
+)
+
+_COMPANY_SUFFIXES = {
+    "inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "plc",
+    "llc", "lp", "holdings", "holding", "group", "the", "sa", "nv", "ag", "and",
+}
+
+
+# Words too generic to identify one company. A model-proposed identity term in this set,
+# shorter than 4 characters, or longer than 5 words is demoted to a context term.
+GENERIC_IDENTITY_WORDS: frozenset[str] = frozenset({
+    "ai", "gpu", "gpus", "cpu", "cloud", "software", "hardware", "chip", "chips", "semiconductor",
+    "semiconductors", "technology", "tech", "stock", "stocks", "shares", "market", "markets", "company",
+    "companies", "earnings", "revenue", "sales", "profit", "data", "energy", "oil", "gas", "bank",
+    "banking", "insurance", "health", "healthcare", "retail", "service", "services", "platform",
+    "network", "networks", "security", "internet", "web", "mobile", "device", "devices", "ceo",
+    "cfo", "inc", "corp", "group", "global", "international", "systems", "solutions", "industry",
+})
+
+
+def split_generic_identity_terms(terms: "list[str]", company_name: str = "") -> "tuple[list[str], list[str]]":
+    """Split model-proposed identity terms into (kept, demoted-to-context).
+
+    A model term is kept as identity only if it is specific to the company: it shares a
+    distinctive word (5+ letters) with the company name (or extends one, "space" -> "spacex"),
+    or it is a multi-word phrase.
+    Single words that merely sound related (places, product categories, "office") and
+    generic words are demoted to context. Precision over recall: the company name itself
+    is always matched separately from `company_name_terms`.
+    """
+    name_tokens = {
+        tok for tok in normalize_text_for_matching(company_name).split()
+        if len(tok) >= 5 and tok not in _COMPANY_SUFFIXES
+    }
+    kept: list[str] = []
+    demoted: list[str] = []
+    for term in terms:
+        t = normalize_text_for_matching(term)
+        if not t:
+            continue
+        words = t.split()
+        generic = len(t) < 4 or t in GENERIC_IDENTITY_WORDS or len(words) > 5
+        specific = (len(words) >= 2 and not all(w in GENERIC_IDENTITY_WORDS for w in words)) or (
+            len(words) == 1 and (not company_name or t in name_tokens or any(t.startswith(tok) for tok in name_tokens))
+        )
+        if generic or not specific:
+            demoted.append(t)
+        else:
+            kept.append(t)
+    return kept, demoted
+
+
+def is_ambiguous_ticker(symbol: str) -> bool:
+    return str(symbol or "").strip().upper() in AMBIGUOUS_TICKERS
+
+
+def post_raw_text(post: Any) -> str:
+    """Original-case article text (title + summary + content + keywords)."""
+    if isinstance(post, dict):
+        parts = [post.get("title"), post.get("summary"), post.get("content")]
+        kws = post.get("keywords") or []
+    else:
+        parts = [getattr(post, "title", None), getattr(post, "summary", None), getattr(post, "content", None)]
+        kws = getattr(post, "keywords", None) or []
+    return " ".join([str(p or "") for p in parts] + [str(k) for k in kws])
+
+
+def ticker_form_hits(symbol: str, raw_text: str) -> list[str]:
+    """Return unambiguous ticker mentions of `symbol` found in original-case text.
+
+    Always accepted: "$NOW", "(NYSE:NET)", "NASDAQ: NOW". "(NVDA)" is accepted for
+    non-ambiguous tickers. Bare uppercase "NVDA" is accepted only for tickers of 3+ letters that are not
+    ordinary English words.
+    """
+    sym = str(symbol or "").strip().upper()
+    if not sym or not raw_text:
+        return []
+    esc = re.escape(sym)
+    hits: list[str] = []
+    if re.search(rf"(?<![A-Za-z0-9])\${esc}(?![A-Za-z0-9])", raw_text):
+        hits.append(f"${sym}")
+    if re.search(rf"{_EXCHANGE_PREFIX}\s*[:\-]\s*{esc}(?![A-Za-z0-9])", raw_text):
+        hits.append(f"exchange:{sym}")
+    if re.search(rf"\(\s*{esc}\s*\)", raw_text) and not is_ambiguous_ticker(sym):
+        hits.append(f"({sym})")
+    if not is_ambiguous_ticker(sym) and len(sym) >= 3 and re.search(rf"(?<![A-Za-z0-9]){esc}(?![A-Za-z0-9])", raw_text):
+        hits.append(sym)
+    return list(dict.fromkeys(hits))
+
+
+def company_name_terms(company_name: str) -> list[str]:
+    """Normalized, matchable variants of a company name ("Cloudflare, Inc." -> ["cloudflare"])."""
+    normalized = normalize_text_for_matching(company_name)
+    if not normalized:
+        return []
+    tokens = normalized.split()
+    variants = [normalized]
+    stripped = list(tokens)
+    while len(stripped) > 1 and stripped[-1] in _COMPANY_SUFFIXES:
+        stripped.pop()
+    while len(stripped) > 1 and stripped[0] in _COMPANY_SUFFIXES:
+        stripped.pop(0)
+    if stripped and stripped != tokens:
+        variants.append(" ".join(stripped))
+    # Distinctive first word of a multi-word name ("somnigroup international" -> "somnigroup")
+    # only when it is long enough to be specific.
+    if len(stripped) > 1 and len(stripped[0]) >= 7 and stripped[0] not in _COMPANY_SUFFIXES:
+        variants.append(stripped[0])
+    return list(dict.fromkeys(v for v in variants if v))
+
+
+def identity_term_matches(term: str, blob: str) -> bool:
+    """Word-bounded match of a normalized identity term against a normalized blob."""
+    t = str(term or "").strip()
+    if not t or not blob:
+        return False
+    return bool(re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", blob))
+
+
+def classify_post_for_symbol(
+    post: Any,
+    blob: str,
+    symbol: str,
+    *,
+    company_name: str = "",
+    identity_terms: "list[str] | None" = None,
+    context_terms: "list[str] | None" = None,
+    strict_ticker: bool = False,
+    require_prominence: "bool | None" = None,
+) -> dict:
+    """Classify one article for one symbol as IDENTITY, CONTEXT or NONE.
+
+    For company symbols an identity hit must be prominent: present in the title or summary,
+    or mentioned at least twice in the full text. A single passing mention deep in an article
+    about something else is demoted to CONTEXT. Built-in instruments keep the old behaviour.
+
+    `blob` is the normalized (lowercased) text; ticker forms are checked on the
+    original-case text so "now" / "net income" can never hit NOW / NET.
+    In strict_ticker mode (no company resolved) only ticker forms count.
+    """
+    sym = str(symbol or "").strip().upper()
+    raw = post_raw_text(post)
+    identity_hits: list[str] = list(ticker_form_hits(sym, raw))
+    if not strict_ticker:
+        candidates = list(company_name_terms(company_name)) + [
+            normalize_text_for_matching(t) for t in (identity_terms or [])
+        ]
+        for term in dict.fromkeys(c for c in candidates if c):
+            if is_ambiguous_ticker(sym) and term == sym.lower():
+                continue  # bare ordinary-word ticker is never an identity term
+            if identity_term_matches(term, blob):
+                identity_hits.append(term)
+    context_hits: list[str] = []
+    if not strict_ticker and not (sym in INDEX_ETF_SYMBOLS and post_has_explicit_non_macro_flag(post)):
+        ambiguous_bare = sym.lower() if is_ambiguous_ticker(sym) else ""
+        usable = [t for t in expand_proxy_terms_for_matching(list(context_terms or [])) if t != ambiguous_bare]
+        context_hits = [t for t in matched_proxy_terms(blob, usable) if t not in identity_hits]
+    identity_hits = list(dict.fromkeys(identity_hits))
+    if require_prominence is None:
+        require_prominence = sym not in BUILTIN_IDENTITY_TERMS
+    if identity_hits and require_prominence:
+        head_raw = " ".join(
+            str((post.get(a) if isinstance(post, dict) else getattr(post, a, "")) or "") for a in ("title", "summary")
+        )
+        head_blob = normalize_text_for_matching(head_raw)
+        in_head = False
+        mentions = 0
+        for hit in identity_hits:
+            if hit.startswith("$") or hit.startswith("exchange:") or hit.startswith("(") or hit == sym:
+                if ticker_form_hits(sym, head_raw):
+                    in_head = True
+                mentions += len(re.findall(rf"(?<![A-Za-z0-9])\$?{re.escape(sym)}(?![A-Za-z0-9])", raw))
+            else:
+                if identity_term_matches(hit, head_blob):
+                    in_head = True
+                mentions += len(re.findall(rf"(?<![a-z0-9]){re.escape(hit)}(?![a-z0-9])", blob))
+        if not in_head and mentions < 2:
+            context_hits = list(dict.fromkeys(context_hits + identity_hits))
+            identity_hits = []
+    if identity_hits:
+        match_type = "IDENTITY"
+    elif context_hits:
+        match_type = "CONTEXT"
+    else:
+        match_type = "NONE"
+    return {"match_type": match_type, "identity_hits": identity_hits, "context_hits": context_hits}
+
+
+def exposure_hint_from_matches(match_types: "list[str]") -> str:
+    """DIRECT if any article has an identity match, INDIRECT if only context, else UNRELATED."""
+    kinds = set(match_types)
+    if "IDENTITY" in kinds:
+        return "DIRECT"
+    if "CONTEXT" in kinds:
+        return "INDIRECT"
+    return "UNRELATED"
+
+
 # NOTE: STAGE1_EXTRACTION_PROMPT is legacy — the main pipeline uses pure keyword
 # matching in extract_relevant_articles() and never calls the LLM with this prompt.
 # Kept for reference and the debug/prompt-preview endpoint only.
@@ -180,10 +411,13 @@ Headlines to classify:
 
 STAGE2_PROXY_CONTEXT = """
 ENTITY MAPPING CONTEXT (from pre-processing):
-The following proxy terms were identified in the source articles as mapping to {symbol}:
-  {proxy_terms}
+Instrument: {symbol}{company_line}
+Match evidence for {symbol} in the source articles:
+  identity terms found: {identity_terms}
+  context terms found:  {proxy_terms}
 
-CRITICAL INSTRUCTION: Even if "{symbol}" is not mentioned by name in the articles, attribute the sentiment to {symbol} if the underlying asset or any of the above proxy terms are discussed. Your reasoning MUST cite the specific proxy term used (e.g. "The article mentions 'crude oil prices falling' which maps to USO").
+Identity terms name the company, ticker or its products. Context terms only describe its sector, suppliers or the macro backdrop.
+RULES: Attribute sentiment to {symbol} only when an article is actually about the company or when a context term describes a development that clearly affects it. Sector news that does not plainly affect this specific company is exposure_type UNRELATED. UNRELATED is an acceptable and expected answer; do not stretch to find a connection. When you do use a context term, cite it in your reasoning.
 """
 
 
@@ -221,39 +455,56 @@ def format_stage1_extraction_prompt(
     )
 
 
-SYMBOL_KEYWORD_GENERATION_PROMPT = """List 25-35 keywords and proxy terms that would appear in news articles capable of moving the stock price of {symbol}. Cast the net wide — include BOTH direct mentions AND indirect catalysts that affect revenue, costs, or demand even when the company is not named.
+SYMBOL_KEYWORD_GENERATION_PROMPT = """You are building a news-matching vocabulary for one specific public company.
 
-Cover all of the following:
-- Company name, ticker, and common abbreviations
-- Key products, services, or major business lines
-- Major customers or end-markets (e.g. hyperscalers, automakers, defense contractors)
-- Supply chain: key suppliers, foundries, manufacturing partners, raw materials, critical components
-- Competitors and sector peers whose news signals market shifts — a rival's product launch or production ramp is a direct catalyst even if {symbol} is not mentioned
-- Geopolitical and regulatory terms with sector-specific bite: export controls, sanctions, tariffs, antitrust actions, licensing restrictions — name the specific affected products or regions where relevant
-- Sector and industry umbrella terms this stock moves with
-- Common news event types for this ticker: earnings beats/misses, contract wins, regulatory approvals, product recalls, workforce changes
+Ticker: {symbol}
+Company: {company_name}
+Business: {description}
 
-Example for a semiconductor stock: terms would include the company name AND "chip export ban", "export restriction", "advanced packaging", "foundry capacity", "gpu competition", "ai accelerator", "wafer shortage", plus competitor names like "intel gpu", "amd server chip".
+Use ONLY the company and business given above. Do not guess a different company for this ticker.
+
+Return two lists:
+- identity_terms (3-10): text that means THIS company specifically: its legal and common names, trademarked brand and product names, and subsidiaries. No executives, places, product categories or generic words. Never include the bare ticker if it is an ordinary English word, and never include generic words.
+- context_terms (5-15): specific language describing the company's own industry, key inputs or end-markets. Each term must be specific to this company's business. Do not include broad macro words, generic corporate words (earnings, revenue, guidance), or terms from unrelated industries.
 
 Return JSON only, no other text:
-{{"terms": ["term1", "term2", ...]}}"""
+{{"identity_terms": ["..."], "context_terms": ["..."]}}"""
 
 
-def format_keyword_generation_prompt(symbol: str) -> str:
-    return SYMBOL_KEYWORD_GENERATION_PROMPT.format(symbol=symbol)
+def format_keyword_generation_prompt(symbol: str, company_name: str = "", description: str = "") -> str:
+    return SYMBOL_KEYWORD_GENERATION_PROMPT.format(
+        symbol=symbol,
+        company_name=company_name or "(unknown)",
+        description=description or "(no description available; rely on the company name only)",
+    )
 
 
-def format_stage2_proxy_appendix(symbol: str, proxy_terms: list[str], exposure_hint: str = "") -> str:
+def format_stage2_proxy_appendix(
+    symbol: str,
+    proxy_terms: list[str],
+    exposure_hint: str = "",
+    company_name: str = "",
+    description: str = "",
+    identity_terms: "list[str] | None" = None,
+) -> str:
     """Return the proxy-context block to inject into Stage 2 specialist prompts."""
-    if not proxy_terms:
+    if not proxy_terms and not identity_terms:
         return ""
+    company_line = ""
+    if company_name:
+        company_line = f" ({company_name}"
+        company_line += f"; {description}" if description else ""
+        company_line += ")"
     block = STAGE2_PROXY_CONTEXT.format(
         symbol=symbol,
-        proxy_terms=", ".join(proxy_terms),
+        company_line=company_line,
+        identity_terms=", ".join(identity_terms or []) or "none",
+        proxy_terms=", ".join(proxy_terms or []) or "none",
     )
     if exposure_hint:
         block += (
-            f"\nStage 1 estimated exposure quality for {symbol}: {exposure_hint}."
+            f"\nStage 1 match quality for {symbol}: {exposure_hint} "
+            f"(DIRECT = an identity term matched; INDIRECT = context terms only; UNRELATED = no match)."
             f" Calibrate your exposure_type and confidence accordingly."
         )
     return block

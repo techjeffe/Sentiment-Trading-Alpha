@@ -3,6 +3,7 @@ Database migration script. SQLite only — run to update the schema.
 Can be run from any directory: python backend/database/migrate.py
 """
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -22,6 +23,60 @@ load_dotenv()
 DATABASE_URL = os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
 
 
+PROXY_TERMS_SCHEMA_VERSION = 2
+
+
+def invalidate_legacy_symbol_proxy_terms(dbapi_conn) -> int:
+    """Invalidate proxy terms generated before company-aware linking (#117), once.
+
+    Terms generated from the bare ticker described the wrong companies. For each symbol
+    without a schema_version-2 marker in app_config.symbol_proxy_terms_meta:
+      * has a generated_at timestamp -> machine-generated: the terms are backed up under
+        meta[sym]["legacy_terms"], removed from symbol_proxy_terms and generated_at, so
+        ensure_symbol_proxy_terms_fresh regenerates them with the company name.
+      * no timestamp -> entered by the user: kept, marked source="manual".
+    Additive and idempotent: symbols already carrying schema_version 2 are never touched.
+    Returns the number of symbols invalidated.
+    """
+    row = dbapi_conn.execute(
+        "SELECT id, symbol_proxy_terms, symbol_proxy_terms_generated_at, symbol_proxy_terms_meta FROM app_config ORDER BY id LIMIT 1"
+    ).fetchone()
+    if not row:
+        return 0
+    row_id = row[0]
+
+    def _load(raw):
+        try:
+            value = json.loads(raw) if isinstance(raw, (str, bytes)) else (raw or {})
+        except Exception:
+            value = {}
+        return value if isinstance(value, dict) else {}
+
+    terms, generated_at, meta = _load(row[1]), _load(row[2]), _load(row[3])
+    invalidated = 0
+    changed = False
+    for sym in list(terms.keys()):
+        entry = meta.get(sym) if isinstance(meta.get(sym), dict) else {}
+        if entry.get("schema_version") == PROXY_TERMS_SCHEMA_VERSION:
+            continue
+        if str(generated_at.get(sym) or "").strip():
+            meta[sym] = {**entry, "schema_version": PROXY_TERMS_SCHEMA_VERSION, "source": "generated",
+                         "legacy_terms": list(terms.get(sym) or []), "invalidated": True}
+            terms.pop(sym, None)
+            generated_at.pop(sym, None)
+            invalidated += 1
+        else:
+            meta[sym] = {**entry, "schema_version": PROXY_TERMS_SCHEMA_VERSION, "source": "manual"}
+        changed = True
+    if changed:
+        dbapi_conn.execute(
+            "UPDATE app_config SET symbol_proxy_terms=?, symbol_proxy_terms_generated_at=?, symbol_proxy_terms_meta=? WHERE id=?",
+            (json.dumps(terms), json.dumps(generated_at), json.dumps(meta), row_id),
+        )
+        dbapi_conn.commit()
+    return invalidated
+
+
 def migrate():
     """Apply all pending schema migrations."""
     engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
@@ -38,6 +93,7 @@ def migrate():
             ("symbol_company_aliases", "JSON", "'{}'"),
             ("symbol_proxy_terms", "JSON", "'{}'"),
             ("symbol_proxy_terms_generated_at", "JSON", "'{}'"),
+            ("symbol_proxy_terms_meta", "JSON", "'{}'"),
             ("symbol_edgar_ciks", "JSON", "'{}'"),
             ("enabled_rss_feeds", "JSON", "'[]'"),
             ("custom_rss_feeds", "JSON", "'[]'"),
@@ -87,6 +143,14 @@ def migrate():
                 default_sql = "" if nullable else f" DEFAULT {default_value}"
                 conn.exec_driver_sql(f"ALTER TABLE app_config ADD COLUMN {column_name} {column_type}{null_sql}{default_sql}")
                 conn.commit()
+
+        # ── #117: one-time invalidation of proxy terms generated without company context ─
+        try:
+            n_invalidated = invalidate_legacy_symbol_proxy_terms(conn.connection.driver_connection)
+            if n_invalidated:
+                print(f"Invalidated legacy proxy terms for {n_invalidated} symbol(s); they regenerate with company context")
+        except Exception as exc:  # never block startup on this
+            print(f"Legacy proxy-term invalidation skipped: {exc}")
 
         # ── app_config: auto-discovery scheduler columns ────────────────────
         for column_name, column_type, default_value in [
