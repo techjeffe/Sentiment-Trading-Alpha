@@ -816,6 +816,22 @@ class SentimentEngine:
             directional_score = round(max(-1.0, min(-_min_mag, -_short_mag)), 3)
         else:
             directional_score = 0.0
+            # Optional soft direction: a HOLD still carries the model's signed lean
+            # (net_bias x policy_score, the same magnitude formula LONG uses) so the
+            # per-symbol entry gate, not the hard LONG/SHORT gates, decides. Off by
+            # default; see sentiment_scoring.soft_directional in logic_config.json.
+            _soft = _ss.get("soft_directional") or {}
+            if (
+                _soft.get("enabled", False)
+                and exposure_type != "UNRELATED"
+                and relevant
+                and source_count > 0
+                and net_bias is not None
+                and total_w > 0.0
+            ):
+                _soft_score = max(-1.0, min(1.0, net_bias * policy_score))
+                if abs(_soft_score) >= float(_soft.get("min_magnitude", 0.05)):
+                    directional_score = round(_soft_score, 3)
 
         # ── Impact severity ───────────────────────────────────────────────────
         if policy_score >= _ss["impact_severity_high"]:
