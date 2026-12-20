@@ -7,6 +7,8 @@ and for the two-stage entity-extraction → reasoning pipeline.
 import re
 from typing import Any
 
+from services.sentiment.article_filters import wrap_title_hit
+
 # ============================================================================
 # STAGE 1: THEMATIC & ENTITY MAPPING
 # Maps news articles to tracked tickers via proxy terms before reasoning.
@@ -303,6 +305,15 @@ def identity_term_matches(term: str, blob: str) -> bool:
     return bool(re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", blob))
 
 
+def _direct_demotion_cfg() -> dict:
+    """logic_config entity_linking.direct_demotion (never hardcode thresholds)."""
+    try:
+        from config.logic_loader import LOGIC
+        return dict((LOGIC.get("entity_linking") or {}).get("direct_demotion") or {})
+    except Exception:
+        return {}
+
+
 def classify_post_for_symbol(
     post: Any,
     blob: str,
@@ -360,7 +371,16 @@ def classify_post_for_symbol(
                 if identity_term_matches(hit, head_blob):
                     in_head = True
                 mentions += len(re.findall(rf"(?<![a-z0-9]){re.escape(hit)}(?![a-z0-9])", blob))
-        if not in_head and mentions < 2:
+        demotion = _direct_demotion_cfg()
+        demote = False
+        if bool(demotion.get("enabled", True)):
+            # #124: DIRECT needs the identity term in the title/summary (body mentions alone
+            # are not enough) and the title must not be a market wrap or multi-company list.
+            if bool(demotion.get("require_head_mention", True)) and not in_head:
+                demote = True
+            elif wrap_title_hit(str((post.get("title") if isinstance(post, dict) else getattr(post, "title", "")) or ""), demotion):
+                demote = True
+        if (not in_head and mentions < 2) or demote:
             context_hits = list(dict.fromkeys(context_hits + identity_hits))
             identity_hits = []
     if identity_hits:

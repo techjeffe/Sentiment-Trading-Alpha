@@ -71,3 +71,44 @@ def filter_commentary_posts(posts: List[Any], cfg: Optional[Dict[str, Any]] = No
         if len(info["titles"]) < 10:
             info["titles"].append(str(getattr(p, "title", ""))[:120])
     return kept, info
+
+
+# ── Issue #124: demote market wraps / list pieces / passing mentions from DIRECT ──
+# A company named in a roundup is not what the article is about. These patterns run on the
+# title only; they are config-driven (logic_config.json `entity_linking.direct_demotion`).
+DEFAULT_WRAP_TITLE_PATTERNS: List[str] = [
+    r"\bstocks? live\b",
+    r"\bstock market today\b",
+    r"\bstocks? (trade|trades|trading) (up|down|higher|lower)\b",
+    r"\bmovers?\b",
+    r"\bwhat (you need )?to (know|watch)\b",
+    r"\bto watch (this|the rest|next|today|tomorrow)\b",
+    r"\bresearch reports?\b",
+    r"\bfocus list\b",
+    r"\bbreakout watch\b",
+    r"^stocks?\s+(rally|rallies|slide|slip|fall|drop|jump|surge|climb|sink|tumble|gain|mixed|higher|lower)\b",
+    # three or more names in a comma/and/& list: "Tesla, Bank of America & Merck"
+    r"\b[A-Z][\w.&'-]*(?: [A-Z][\w.&'-]*)*, [A-Z][\w.&'-]*(?: [A-Z][\w.&'-]*)*,? (?:and|&) [A-Z]",
+    r"\b[A-Z][\w.&'-]*(?: [A-Z][\w.&'-]*)*, [A-Z][\w.&'-]*(?: [A-Z][\w.&'-]*)*, [A-Z]",
+]
+
+
+def wrap_title_hit(title: str, cfg: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    """First wrap/list pattern the (case-sensitive-aware) title matches, or None.
+
+    Patterns are compiled IGNORECASE except the capitalised-name list patterns, which need
+    case; those are marked by containing '[A-Z]' and compiled case-sensitively.
+    """
+    cfg = cfg or {}
+    if not bool(cfg.get("enabled", True)):
+        return None
+    patterns = cfg.get("wrap_title_patterns")
+    t = str(title or "")
+    for raw in (patterns if patterns is not None else DEFAULT_WRAP_TITLE_PATTERNS):
+        try:
+            flags = 0 if "[A-Z]" in raw else re.IGNORECASE
+            if re.search(raw, t, flags):
+                return raw
+        except re.error:
+            continue  # a bad user pattern must never break analysis
+    return None

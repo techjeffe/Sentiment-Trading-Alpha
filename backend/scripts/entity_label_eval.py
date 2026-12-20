@@ -44,6 +44,8 @@ BACKEND = Path(__file__).resolve().parents[1]
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
+from config.logic_loader import LOGIC  # noqa: E402
+from services.sentiment.article_filters import filter_commentary_posts  # noqa: E402
 from services.sentiment.prompts import (  # noqa: E402
     BUILTIN_IDENTITY_TERMS,
     classify_post_for_symbol,
@@ -377,6 +379,75 @@ def cmd_score(args: argparse.Namespace) -> int:
     return 0
 
 
+def load_posts_by_id(db: Path, ids: Sequence[int]) -> Dict[int, Any]:
+    conn = _open_ro(db)
+    out: Dict[int, Any] = {}
+    ids = list(ids)
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        q = ",".join("?" * len(chunk))
+        for r in conn.execute(
+            f"SELECT id, source, url, title, summary, full_content, published_at FROM scraped_articles WHERE id IN ({q})",
+            chunk,
+        ):
+            out[r["id"]] = SimpleNamespace(
+                id=r["id"], source=r["source"], url=r["url"], title=r["title"] or "",
+                summary=r["summary"] or "", content=r["full_content"] or r["summary"] or "",
+                keywords=[], published_at=str(r["published_at"]),
+            )
+    conn.close()
+    return out
+
+
+def cmd_rescore(args: argparse.Namespace) -> int:
+    """Re-classify the existing labelled pairs with the CURRENT matcher (no new labelling)."""
+    out_dir = Path(args.out_dir)
+    key = json.loads((out_dir / "answer_key.json").read_text(encoding="utf-8"))
+    tj = json.loads((out_dir / "terms.json").read_text(encoding="utf-8"))
+    names, terms = tj["names"], tj["terms"]
+    labels = {}
+    with open(out_dir / args.labels, newline="", encoding="utf-8-sig") as fh:
+        for r in csv.DictReader(fh):
+            if str(r.get("label", "")).strip() in {"0", "1", "2"}:
+                labels[r["pair_id"]] = int(r["label"])
+    posts = load_posts_by_id(Path(args.db), [m["article_id"] for m in key["pairs"].values()])
+    rows = []
+    for pid, meta in key["pairs"].items():
+        post = posts.get(meta["article_id"])
+        if post is None or pid not in labels:
+            continue
+        sym = meta["symbol"]
+        blob = normalize_text_for_matching(" ".join(str(getattr(post, a, "") or "") for a in ("title", "summary", "content")))
+        t = terms.get(sym, {})
+        # Production drops commentary (#122) before matching, so such pairs never reach DIRECT.
+        if filter_commentary_posts([post], (LOGIC.get("article_filters") or {}).get("exclude_commentary"))[0] == []:
+            rows.append({"pair_id": pid, "symbol": sym, "title": post.title, "label": labels[pid],
+                         "before": meta["match_type"], "after": "FILTERED"})
+            continue
+        cls = classify_post_for_symbol(
+            post, blob, sym, company_name=names.get(sym, ""),
+            identity_terms=t.get("identity_terms", []), context_terms=t.get("context_terms", []),
+            strict_ticker=not names.get(sym),
+        )
+        rows.append({"pair_id": pid, "symbol": sym, "title": post.title, "label": labels[pid],
+                     "before": meta["match_type"], "after": cls["match_type"]})
+    def prec(items, strict):
+        d = [r for r in items if r["after"] == "IDENTITY"]
+        return (round(sum(1 for r in d if r["label"] >= (2 if strict else 1)) / len(d), 4), len(d)) if d else (None, 0)
+    res = {"pairs": len(rows),
+           "direct_before": sum(1 for r in rows if r["before"] == "IDENTITY"),
+           "direct_after": sum(1 for r in rows if r["after"] == "IDENTITY"),
+           "precision_relevant(label>=1)": prec(rows, False), "precision_strict(label=2)": prec(rows, True),
+           "per_symbol": {s: {"relevant": prec([r for r in rows if r["symbol"] == s], False),
+                              "strict": prec([r for r in rows if r["symbol"] == s], True)}
+                          for s in sorted({r["symbol"] for r in rows})},
+           "label2_demoted_below_direct": [r for r in rows if r["label"] == 2 and r["before"] == "IDENTITY" and r["after"] != "IDENTITY"],
+           "label2_not_direct_after": [r for r in rows if r["label"] == 2 and r["after"] != "IDENTITY"],
+           "still_direct_but_label0": [(r["pair_id"], r["symbol"], r["title"][:90]) for r in rows if r["after"] == "IDENTITY" and r["label"] == 0]}
+    print(json.dumps(res, indent=2))
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -397,6 +468,11 @@ def main() -> int:
     s.add_argument("--out-dir", default="entity_labels_117")
     s.add_argument("--labels", default="labeling_sheet.csv", help="the labelled CSV inside out-dir")
     s.set_defaults(fn=cmd_score)
+    r = sub.add_parser("rescore", help="re-classify the labelled pairs with the current matcher")
+    r.add_argument("--db", required=True)
+    r.add_argument("--out-dir", default="entity_labels_117")
+    r.add_argument("--labels", default="labeling_sheet.csv")
+    r.set_defaults(fn=cmd_rescore)
     args = ap.parse_args()
     return args.fn(args)
 
