@@ -467,6 +467,27 @@
       ]
     }
   },
+  "entity_linking": {
+    "direct_demotion": {
+      "_comment": "Issue #124: demote market wraps, mover/list pieces and passing mentions from DIRECT to INDIRECT. require_head_mention: the identity term must be in the title or summary. wrap_title_patterns: regexes on the title (patterns containing [A-Z] are case-sensitive). Set enabled=false to restore the #122 behaviour.",
+      "enabled": true,
+      "require_head_mention": true,
+      "wrap_title_patterns": [
+        "\\bstocks? live\\b",
+        "\\bstock market today\\b",
+        "\\bstocks? (trade|trades|trading) (up|down|higher|lower)\\b",
+        "\\bmovers?\\b",
+        "\\bwhat (you need )?to (know|watch)\\b",
+        "\\bto watch (this|the rest|next|today|tomorrow)\\b",
+        "\\bresearch reports?\\b",
+        "\\bfocus list\\b",
+        "\\bbreakout watch\\b",
+        "^stocks?\\s+(rally|rallies|slide|slip|fall|drop|jump|surge|climb|sink|tumble|gain|mixed|higher|lower)\\b",
+        "\\b[A-Z][\\w.&'-]*(?: [A-Z][\\w.&'-]*)*, [A-Z][\\w.&'-]*(?: [A-Z][\\w.&'-]*)*,? (?:and|&) [A-Z]",
+        "\\b[A-Z][\\w.&'-]*(?: [A-Z][\\w.&'-]*)*, [A-Z][\\w.&'-]*(?: [A-Z][\\w.&'-]*)*, [A-Z]"
+      ]
+    }
+  },
   "archive_replay": {
     "_comment": "Settings for scripts/seed_from_archive.py (issue #117 Part B). Costs are round-trip % of notional (0 = commission-free, per the maintainer; spread/slippage is not modelled); the report prints results at 1x and 2x. They never affect live trading.",
     "benchmark": "QQQ",

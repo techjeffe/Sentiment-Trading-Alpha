@@ -313,7 +313,8 @@ def test_passing_body_mention_is_context_not_direct():
     one = _post("Cathie Wood swaps AMD for Nvidia", content=filler + "She also trimmed Cloudflare. " + filler)
     two = _post("Cathie Wood swaps AMD for Nvidia", content=filler + "Cloudflare slipped. " + filler + "Cloudflare later recovered.")
     head = _post("Cloudflare slips on guidance", content=filler)
-    for post, expected in ((one, "CONTEXT"), (two, "IDENTITY"), (head, "IDENTITY")):
+    # #124: two body-only mentions no longer qualify; the title/summary must name the company.
+    for post, expected in ((one, "CONTEXT"), (two, "CONTEXT"), (head, "IDENTITY")):
         result = _extract([post], ["NET"], company_names_by_symbol=names)
         assert result["match_details_by_symbol"]["NET"][0]["match_type"] == expected
     # builtin instruments keep their old behaviour: one mention of "oil" is still DIRECT
