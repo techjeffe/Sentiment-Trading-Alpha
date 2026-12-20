@@ -1,5 +1,15 @@
 # Release Notes
 
+## 🔗 Entity linking overhaul: news is matched to companies, not guessed keywords (#117 Part A)
+
+- **Bug fixed:** stored proxy terms described the wrong companies (AMR got airline and chip terms, NOW and NET matched the words "now" and "net income", SGI and MKC got AI-chip terms). Keyword generation only saw the ticker, so the model guessed.
+- **Company first:** the company name and a one-line description are resolved (your Admin company alias, then a cached lookup) before any terms are generated. If none resolves, the symbol uses strict ticker matching and the model is never asked to guess.
+- **Identity vs context:** identity terms (name, brands, ticker forms like `$NOW` / `(NYSE:NET)`) are separated from context terms (industry language). Only a prominent identity match (title/summary, or 2+ mentions) is **DIRECT**; context-only is **INDIRECT** at most. Ambiguous tickers (NOW, NET, META...) need the company name or a ticker form, checked on the original-case text.
+- **Exposure hint** now comes from match type, not share of matched articles. The Stage 2 "attribute even if not named" rule and the semiconductor example terms are gone; `UNRELATED` is an expected answer. `VERBOSE=1` prints each match's type and terms.
+- **Migration (run `migrate.py`):** adds `symbol_proxy_terms_meta`, backs up and clears previously generated terms once (kept under `legacy_terms`) so they regenerate with company context; terms without a generation timestamp are treated as yours and kept. Terms you edit in Admin are marked manual and survive regeneration.
+- **QQQ static terms:** dropped `antitrust`, `data privacy` and the rate terms. **`entry_thresholds.by_symbol_auto` is now disabled**, because it tuned thresholds on trades made from the wrong mappings.
+- **Known limit:** on a 200-pair sample labelled by Claude (not a human), DIRECT precision is about 62% and recall about 82% (target was 90% / 80%). Remaining misses are mostly market wraps and mover lists that name a company repeatedly. Past backtests and `/alpha` data used the old mappings. Part B (replay correctness and placebos) is still open.
+
 ## 🎯 Per-symbol entry thresholds, short-side gate, and auto-calibration (#114)
 
 - **Per-symbol entry thresholds** (`entry_thresholds.by_symbol` in `logic_config.json`): chronic negative-edge symbols now need a stronger score before a NEW entry — seeded from realized P&L: SPCX/AVGO/NET 0.50, ORCL/NVDA/QQQ 0.45 (global gate stays 0.42). Regime-adaptation volatility scaling still applies on top.
