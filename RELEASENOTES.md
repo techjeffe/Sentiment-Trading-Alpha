@@ -1,5 +1,9 @@
 # Release Notes
 
+## 🌐 Tailscale addresses accepted for local LLM servers (#137)
+
+- `http://` base URLs for OpenAI-compatible, omlx and vLLM servers are only allowed on private networks, and the check did not recognise Tailscale (CGNAT `100.64.0.0/10`) addresses. Saving something like `http://100.106.251.76:11434/v1` was silently ignored. Those addresses now count as private; public `http://` addresses are still rejected.
+
 ## ⏱️ Auto-run no longer re-runs every minute (#135)
 
 - The auto-run scheduler never recorded its own start and completion, so after the last recorded run was older than `auto_run_interval_minutes` it ran again on every 60 s loop (observed: a 15 min interval, next run one minute after the previous finished). With paper or live execution on, that would have meant an order attempt per minute during market hours.
