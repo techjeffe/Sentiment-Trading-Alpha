@@ -29,7 +29,7 @@ from schemas.analysis import (
     ModelInputArticle,
     IngestionTraceDebug,
 )
-from services.symbol_proxy_terms import ensure_symbol_proxy_terms_fresh
+from services.symbol_proxy_terms import build_symbol_identity_map, ensure_symbol_proxy_terms_fresh
 from database.engine import get_db
 from database.models import (
     ScrapedArticle,
@@ -668,6 +668,7 @@ async def rerun_analysis_snapshot(
             symbols=symbols,
             model_name=extraction_model_for_terms,
         )
+        symbol_identity_by_symbol = build_symbol_identity_map(config, symbols)
 
         sentiment_results, sentiment_trace = await sentiment_service.analyze_sentiment(
             posts=posts,
@@ -679,6 +680,7 @@ async def rerun_analysis_snapshot(
             reasoning_model=rerun_reasoning,
             web_context_by_symbol=web_context_by_symbol,
             symbol_proxy_terms_by_symbol=symbol_proxy_terms_by_symbol,
+            symbol_identity_by_symbol=symbol_identity_by_symbol,
         )
         stage_metrics.update(sentiment_trace.get("stage_metrics") or {})
 

@@ -56,3 +56,6 @@ backend.log
 # Private planning docs — not for public repo
 ALPACA_TRADING_PLAN.md
 CLAUDE.md
+# #117 human-labelling export (contains article text)
+entity_labels_117/
+entity_labels_117_v2/

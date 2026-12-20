@@ -25,7 +25,7 @@ from schemas.analysis import AnalysisRequest, AnalysisResponse, SentimentScore, 
 from services.analysis.cache_service import PriceCacheService
 from services.analysis.sentiment_service import SentimentService
 from services.sentiment.engine import SentimentEngine
-from services.symbol_proxy_terms import ensure_symbol_proxy_terms_fresh
+from services.symbol_proxy_terms import build_symbol_identity_map, ensure_symbol_proxy_terms_fresh
 from services.analysis.signal_service import SignalService
 from services.analysis.market_data_service import MarketDataService
 from services.analysis.materiality_service import MaterialityService
@@ -312,6 +312,7 @@ class PipelineService:
                 reasoning_model=reasoning_model or None,
                 web_context_by_symbol=web_context_by_symbol,
                 symbol_proxy_terms_by_symbol=symbol_proxy_terms_by_symbol,
+                symbol_identity_by_symbol=build_symbol_identity_map(config, self.symbols),
                 openai_base_url=getattr(config, "openai_base_url", None),
                 openai_model=getattr(config, "openai_model", None),
                 cloud_provider=getattr(config, "cloud_provider", None),
