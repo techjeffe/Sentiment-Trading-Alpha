@@ -1,0 +1,2 @@
+# Shell scripts must stay LF: the Docker image runs them on Linux (issue #125)
+*.sh text eol=lf
