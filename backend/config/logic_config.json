@@ -446,6 +446,13 @@
       "low_confidence_multiplier": 0.5
     }
   },
+  "archive_replay": {
+    "_comment": "Settings for scripts/seed_from_archive.py (issue #117 Part B). Costs are round-trip % of notional (0 = commission-free, per the maintainer; spread/slippage is not modelled); the report prints results at 1x and 2x. They never affect live trading.",
+    "benchmark": "QQQ",
+    "beta_window_sessions": 60,
+    "cost_round_trip_pct": {"default": 0.0, "by_symbol": {}},
+    "placebo": {"random_entry_draws": 1000, "shuffle_permutations": 200, "shuffle_escalation_permutations": 1000}
+  },
   "data_retention": {
     "_comment": "How long to keep diferent data types in the database.",
     "scraped_articles_days": 30,
