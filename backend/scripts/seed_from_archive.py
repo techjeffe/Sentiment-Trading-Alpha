@@ -560,8 +560,16 @@ def resimulate(args: argparse.Namespace) -> None:
         new = dict(r)
         new.update(entry_price=float(b.o[f["idx"]]), beta=f["beta"],
                    **{f"fwd_{h}": f["fwd"][h] for h in rl.HORIZONS}, **{f"qfwd_{h}": f["qfwd"][h] for h in rl.HORIZONS})
+        action = str(r["action"] or "")
+        lev_text = str(r["leverage"] or "1x")
+        if getattr(args, "policy", "stored") == "lean":
+            # Denser-signal test: trade every Bullish/Bearish lean at 1x, ignoring the entry gate.
+            # Same exits, costs and placebos; for analysis only, never written back to live config.
+            action = "BUY" if (r["lean"] or 0) > 0 else "SELL" if (r["lean"] or 0) < 0 else ""
+            lev_text = "1x"
+            new["action"], new["leverage"] = action, lev_text
         upsert_decision(dst, new)
-        for op, t in ledger.on_decision(sym, r["step_ts"], b, f["idx"], str(r["action"] or ""), str(r["leverage"] or "1x"),
+        for op, t in ledger.on_decision(sym, r["step_ts"], b, f["idx"], action, lev_text,
                                         float(r["holding_hours"] or 12), float(r["stop_pct"] or 0), float(r["tp_pct"] or 0),
                                         float(r["directional"] or 0), float(r["confidence"] or 0)):
             write_trade_event(dst, op, t)
@@ -899,6 +907,8 @@ def main() -> None:
     cp.add_argument("dbs", nargs="+", help="name=path/to/db ...")
     rs = sub.add_parser("resimulate", help="re-price an existing seed DB with the corrected market logic (no LLM)")
     rs.add_argument("--src", default="", help="seed DB to read (default: ARCHIVE_SEED_DB / archive_seed.db)")
+    rs.add_argument("--policy", choices=["stored", "lean"], default="stored",
+                    help="stored = keep each decision's recorded action; lean = trade every Bullish/Bearish lean at 1x (analysis only)")
     rs.add_argument("--out", required=True, help="new seed DB to write (must not exist)")
     rp = sub.add_parser("report")
     rp.add_argument("--apply", action="store_true", help="write proposals to logic_config.json (explicit confirm)")
