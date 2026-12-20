@@ -43,14 +43,25 @@ CUSTOM_HEADLINES = [
     "Jensen Huang unveils AI superchip targeting datacenter deployments", # NVDA (CEO name)
 ]
 
+# Ordinary-word look-alikes: must NOT match NOW / NET (#117).
+AMBIGUOUS_WORD_HEADLINES = [
+    "Fed signals rates will stay high for now",
+    "Acme reports net income of $2B on record sales",
+]
+
 NOISE_HEADLINES = [
     "Local sports team wins championship game",
     "Celebrity couple spotted at film premiere",
 ]
 
-ALL_HEADLINES = BUILTIN_HEADLINES + CUSTOM_HEADLINES + NOISE_HEADLINES
-BUILTIN_SYMBOLS = ["USO", "BITO", "QQQ", "SPY"]
+ALL_HEADLINES = BUILTIN_HEADLINES + CUSTOM_HEADLINES + AMBIGUOUS_WORD_HEADLINES + NOISE_HEADLINES
+BUILTIN_SYMBOLS = ["USO", "IBIT", "QQQ", "SPY"]
 CUSTOM_SYMBOLS = ["NVDA", "NOW"]
+COMPANY_NAMES = {"NVDA": "NVIDIA Corporation", "NOW": "ServiceNow, Inc."}
+DESCRIPTIONS = {
+    "NVDA": "Designs GPUs and AI computing platforms.",
+    "NOW": "Enterprise cloud workflow automation software.",
+}
 ALL_SYMBOLS = BUILTIN_SYMBOLS + CUSTOM_SYMBOLS
 
 
@@ -69,6 +80,8 @@ async def run():
         posts=posts,
         symbols=ALL_SYMBOLS,
         extraction_model=model,
+        company_names_by_symbol=COMPANY_NAMES,
+        descriptions_by_symbol=DESCRIPTIONS,
     )
 
     filtered = result["filtered_posts"]
@@ -103,8 +116,12 @@ async def run():
     builtin_caught = sum(1 for p in builtin_posts if p in filtered)
     custom_caught  = sum(1 for p in custom_posts  if p in filtered)
 
+    ident_terms = result.get("identity_terms_by_symbol", {})
     custom_has_keywords = all(
-        len(proxy_terms.get(sym, [])) > 1 for sym in CUSTOM_SYMBOLS
+        len(proxy_terms.get(sym, [])) + len(ident_terms.get(sym, [])) > 1 for sym in CUSTOM_SYMBOLS
+    )
+    ambiguous_words_ignored = all(
+        p not in result["posts_by_symbol"].get("NOW", []) for p in posts if p.title in AMBIGUOUS_WORD_HEADLINES
     )
 
     not_zero        = len(filtered) > 0
@@ -115,6 +132,7 @@ async def run():
     print(f"{'✓ PASS' if enough_builtin  else '⚠ WARN'}: Built-in symbols caught ≥5 financial headlines ({builtin_caught}/{len(builtin_posts)})")
     print(f"{'✓ PASS' if any_custom      else '✗ FAIL'}: Custom symbols (NVDA/NOW) caught at least 1 article ({custom_caught}/{len(custom_posts)})")
     print(f"{'✓ PASS' if custom_has_keywords else '✗ FAIL'}: LLM generated keywords for custom symbols (>1 term each)")
+    print(f"{'✓ PASS' if ambiguous_words_ignored else '✗ FAIL'}: 'now' / 'net income' do not match NOW")
     print(f"{'✓ PASS' if sports_filtered else '✗ FAIL'}: Noise headlines (sports/celebrity) correctly filtered out")
 
     if not not_zero:

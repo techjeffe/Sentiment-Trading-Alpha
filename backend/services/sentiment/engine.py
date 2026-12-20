@@ -15,7 +15,11 @@ import requests
 import asyncio
 
 from .prompts import (
+    BUILTIN_IDENTITY_TERMS,
     INDEX_ETF_SYMBOLS,
+    classify_post_for_symbol,
+    company_name_terms,
+    exposure_hint_from_matches,
     expand_proxy_terms_for_matching,
     matches_proxy_terms,
     normalize_text_for_matching,
@@ -145,12 +149,13 @@ def build_specialist_response_schema(symbol: str) -> Dict[str, Any]:
 
 def build_keyword_response_schema() -> Dict[str, Any]:
     """JSON Schema for Stage 1 keyword generation. Constrains the response to
-    `{"terms": [string, ...]}` regardless of model strength."""
+    `{"identity_terms": [...], "context_terms": [...]}` regardless of model strength."""
     return {
         "type": "object",
-        "required": ["terms"],
+        "required": ["identity_terms", "context_terms"],
         "properties": {
-            "terms": {"type": "array", "items": {"type": "string"}},
+            "identity_terms": {"type": "array", "items": {"type": "string"}},
+            "context_terms": {"type": "array", "items": {"type": "string"}},
         },
     }
 
@@ -1216,69 +1221,128 @@ class SentimentEngine:
         symbol: str,
         model: str,
         persisted_terms: Optional[List[str]] = None,
+        company_name: str = "",
+        description: str = "",
+        persisted_identity_terms: Optional[List[str]] = None,
     ) -> List[str]:
-        """Return proxy keywords for a symbol.
+        """Return the symbol's CONTEXT proxy terms (flat list, backwards compatible).
 
-        Built-in symbols (USO/BITO/QQQ/SPY) return static terms instantly.
-        Custom symbols call the LLM once and cache the result for the session.
+        Identity terms are available from `_keyword_trace_cache[symbol]["identity_terms"]`
+        or directly via `_generate_symbol_terms`.
+        """
+        terms = await self._generate_symbol_terms(
+            symbol,
+            model,
+            persisted_terms=persisted_terms,
+            company_name=company_name,
+            description=description,
+            persisted_identity_terms=persisted_identity_terms,
+        )
+        if terms["mode"] == "static_map":
+            return list(terms["all_terms"])
+        return list(terms["context_terms"])
+
+    @staticmethod
+    def _dedupe_terms(raw: Any, limit: int = 50) -> List[str]:
+        out: List[str] = []
+        for term in raw or []:
+            value = str(term or "").strip().lower()
+            if value and value not in out:
+                out.append(value)
+            if len(out) >= limit:
+                break
+        return out
+
+    async def _generate_symbol_terms(
+        self,
+        symbol: str,
+        model: str,
+        persisted_terms: Optional[List[str]] = None,
+        company_name: str = "",
+        description: str = "",
+        persisted_identity_terms: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """Resolve a symbol's identity and context terms.
+
+        Built-ins (USO/IBIT/QQQ/SPY): static map, no LLM.
+        Custom symbols need a resolved company name. Without one we log it and fall back
+        to strict ticker matching; the model is never asked to guess what a ticker is.
+        With a company name, persisted terms are used if present, otherwise the LLM
+        generates identity/context terms for that named company once per session.
         """
         from .prompts import TICKER_PROXY_MAP, format_keyword_generation_prompt
 
         sym = symbol.upper()
 
-        if sym in TICKER_PROXY_MAP:
-            terms = [t.lower() for t in TICKER_PROXY_MAP[sym]]
-            static_prompt = (
-                f"Stage 1 used the built-in static proxy map for {sym}. "
-                "No LLM keyword-generation prompt was sent for this symbol.\n\n"
-                f"Static proxy terms:\n- " + "\n- ".join(TICKER_PROXY_MAP[sym])
-            )
+        def _trace(mode: str, identity: List[str], context: List[str], **extra: Any) -> None:
             _keyword_trace_cache[sym] = {
                 "symbol": sym,
-                "mode": "static_map",
-                "model": "",
-                "cache_hit": False,
-                "prompt": static_prompt,
-                "raw_response": "No model response. Stage 1 used built-in proxy terms.",
-                "terms": terms,
-                "error": None,
+                "mode": mode,
+                "model": extra.pop("model", ""),
+                "cache_hit": extra.pop("cache_hit", False),
+                "prompt": extra.pop("prompt", ""),
+                "raw_response": extra.pop("raw_response", ""),
+                "terms": list(context),
+                "identity_terms": list(identity),
+                "context_terms": list(context),
+                "company_name": company_name,
+                "error": extra.pop("error", None),
             }
-            return terms
 
-        normalized_persisted = [
-            str(term or "").strip().lower()
-            for term in (persisted_terms or [])
-            if str(term or "").strip()
-        ]
-        if normalized_persisted:
-            deduped: List[str] = []
-            for term in normalized_persisted:
-                if term not in deduped:
-                    deduped.append(term)
-                if len(deduped) >= 50:
-                    break
-            _keyword_cache[sym] = deduped
-            _keyword_trace_cache[sym] = {
-                "symbol": sym,
-                "mode": "persisted",
-                "model": "",
-                "cache_hit": False,
-                "prompt": "Loaded persisted proxy terms from app_config.symbol_proxy_terms.",
-                "raw_response": "No model response. Stage 1 used persisted proxy terms.",
-                "terms": deduped,
-                "error": None,
-            }
-            return deduped
+        if sym in TICKER_PROXY_MAP:
+            all_terms = [t.lower() for t in TICKER_PROXY_MAP[sym]]
+            identity = list(BUILTIN_IDENTITY_TERMS.get(sym, []))
+            context = [t for t in all_terms if normalize_text_for_matching(t) not in identity]
+            _trace(
+                "static_map", identity, context,
+                prompt=(
+                    f"Stage 1 used the built-in static proxy map for {sym}. "
+                    "No LLM keyword-generation prompt was sent for this symbol.\n\n"
+                    f"Static proxy terms:\n- " + "\n- ".join(TICKER_PROXY_MAP[sym])
+                ),
+                raw_response="No model response. Stage 1 used built-in proxy terms.",
+            )
+            return {"mode": "static_map", "identity_terms": identity, "context_terms": context,
+                    "all_terms": all_terms, "strict_ticker": False}
+
+        company_name = str(company_name or "").strip()
+        if not company_name:
+            print(
+                f"Stage 1: no company name resolved for {sym}; using strict ticker matching "
+                f"(ticker forms like $ {sym} / NASDAQ: {sym} only). Set a company alias in the Admin UI to enable name matching."
+            )
+            _trace("strict_ticker", [], [], error="no company name resolved")
+            return {"mode": "strict_ticker", "identity_terms": [], "context_terms": [],
+                    "all_terms": [], "strict_ticker": True}
+
+        context_persisted = self._dedupe_terms(persisted_terms)
+        from .prompts import split_generic_identity_terms
+        identity_persisted, _demoted = split_generic_identity_terms(self._dedupe_terms(persisted_identity_terms), company_name)
+        context_persisted = self._dedupe_terms(list(context_persisted) + _demoted)
+        if context_persisted or identity_persisted:
+            _keyword_cache[sym] = context_persisted
+            _trace(
+                "persisted", identity_persisted, context_persisted,
+                prompt="Loaded persisted proxy terms from app_config.symbol_proxy_terms.",
+                raw_response="No model response. Stage 1 used persisted proxy terms.",
+            )
+            return {"mode": "persisted", "identity_terms": identity_persisted,
+                    "context_terms": context_persisted, "all_terms": context_persisted, "strict_ticker": False}
 
         if sym in _keyword_cache:
-            cached_trace = dict(_keyword_trace_cache.get(sym, {}))
-            cached_trace["cache_hit"] = True
-            _keyword_trace_cache[sym] = cached_trace
-            return _keyword_cache[sym]
+            cached = dict(_keyword_trace_cache.get(sym, {}))
+            cached["cache_hit"] = True
+            _keyword_trace_cache[sym] = cached
+            return {"mode": cached.get("mode", "llm"),
+                    "identity_terms": list(cached.get("identity_terms") or []),
+                    "context_terms": list(_keyword_cache[sym]),
+                    "all_terms": list(_keyword_cache[sym]), "strict_ticker": False}
 
-        print(f"Stage 1: generating keywords for custom symbol {sym} via {model}...")
+        print(f"Stage 1: generating keywords for custom symbol {sym} ({company_name}) via {model}...")
+        prompt = ""
+        raw: Any = {}
         try:
-            prompt = format_keyword_generation_prompt(sym)
+            prompt = format_keyword_generation_prompt(sym, company_name=company_name, description=description)
             raw = await self._call_ollama(
                 prompt,
                 model_override=model,
@@ -1290,47 +1354,41 @@ class SentimentEngine:
             data = self._extract_json_value(raw_text)
             if not isinstance(data, dict):
                 raise ValueError("Keyword generation returned non-object JSON")
-            raw_terms = (
-                data.get("terms") or data.get("keywords")
-                or data.get("proxy_terms") or []
+            identity = self._dedupe_terms(data.get("identity_terms"))
+            context = self._dedupe_terms(
+                data.get("context_terms") or data.get("terms") or data.get("keywords") or data.get("proxy_terms")
             )
-            terms = [str(t).lower().strip() for t in raw_terms if t][:50]
-
-            if terms:
-                _keyword_cache[sym] = terms
-                _keyword_trace_cache[sym] = {
-                    "symbol": sym,
-                    "mode": "llm",
-                    "model": model,
-                    "cache_hit": False,
-                    "prompt": prompt,
-                    "raw_response": raw.get("response", ""),
-                    "terms": terms,
-                    "error": None,
-                }
-                print(f"Stage 1: cached {len(terms)} keywords for {sym}: {', '.join(terms[:8])}{'...' if len(terms) > 8 else ''}")
-                return terms
-
-            raise ValueError("LLM returned empty terms list")
-
+            # Generic / too-short identity terms (e.g. "ai", "gpu") are demoted to context.
+            from .prompts import is_ambiguous_ticker, split_generic_identity_terms
+            identity, demoted = split_generic_identity_terms(identity, company_name)
+            context = self._dedupe_terms(list(context) + demoted)
+            # A bare ordinary-word ticker is never an identity term.
+            if is_ambiguous_ticker(sym):
+                identity = [t for t in identity if t != sym.lower()]
+                context = [t for t in context if t != sym.lower()]
+            identity = [t for t in identity if t not in context]
+            if identity or context:
+                _keyword_cache[sym] = context
+                _trace("llm", identity, context, model=model, prompt=prompt, raw_response=raw.get("response", ""))
+                print(
+                    f"Stage 1: cached {len(identity)} identity + {len(context)} context terms for {sym}: "
+                    f"{', '.join((identity + context)[:8])}{'...' if len(identity + context) > 8 else ''}"
+                )
+                return {"mode": "llm", "identity_terms": identity, "context_terms": context,
+                        "all_terms": context, "strict_ticker": False}
+            raise ValueError("LLM returned empty term lists")
         except Exception as exc:
-            print(f"Stage 1: keyword generation failed for {sym} ({exc}) — using ticker name as fallback")
-
-        # Fallback: only use the ticker symbol itself — never generic earnings/analyst
-        # words that cause unrelated company articles to leak into this symbol.
-        fallback = list(dict.fromkeys([sym.lower(), sym.upper()]))
-        _keyword_cache[sym] = fallback
-        _keyword_trace_cache[sym] = {
-            "symbol": sym,
-            "mode": "fallback",
-            "model": model,
-            "cache_hit": False,
-            "prompt": locals().get("prompt", ""),
-            "raw_response": locals().get("raw", {}).get("response", "") if isinstance(locals().get("raw"), dict) else "",
-            "terms": fallback,
-            "error": str(locals().get("exc", "fallback to ticker name")),
-        }
-        return fallback
+            print(f"Stage 1: keyword generation failed for {sym} ({exc}) — using company name + ticker forms only")
+            # Fallback: company-name identity matching only. Never generic earnings/analyst
+            # words, and never terms the model guessed for a different company.
+            _keyword_cache[sym] = []
+            _trace(
+                "fallback", [], [], model=model, prompt=prompt,
+                raw_response=raw.get("response", "") if isinstance(raw, dict) else "",
+                error=str(exc),
+            )
+            return {"mode": "fallback", "identity_terms": [], "context_terms": [],
+                    "all_terms": [], "strict_ticker": False}
 
     async def extract_relevant_articles(
         self,
@@ -1338,34 +1396,42 @@ class SentimentEngine:
         symbols: List[str],
         extraction_model: str,
         persisted_proxy_terms_by_symbol: Optional[Dict[str, List[str]]] = None,
+        company_names_by_symbol: Optional[Dict[str, str]] = None,
+        identity_terms_by_symbol: Optional[Dict[str, List[str]]] = None,
+        descriptions_by_symbol: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """
-        Stage 1 — keyword-based filtering using per-symbol proxy terms.
+        Stage 1 — keyword-based filtering using per-symbol identity and context terms.
 
-        For built-in symbols (USO/BITO/QQQ/SPY): uses static TICKER_PROXY_MAP.
-        For custom symbols (e.g. NVDA, NOW): calls the LLM once to generate
-        proxy keywords, caches them for the session, then uses pure keyword matching.
+        Every article is classified per symbol as IDENTITY (names the company, a product,
+        or an unambiguous ticker form), CONTEXT (only sector/supplier/macro terms) or no match.
+        The per-symbol exposure hint comes from match type, never from share of matches.
         No per-article LLM calls — fast regardless of article count.
         """
-        # Fetch keywords for all symbols (parallel; built-ins return immediately)
         persisted_proxy_terms_by_symbol = persisted_proxy_terms_by_symbol or {}
+        company_names_by_symbol = {str(k).upper(): v for k, v in (company_names_by_symbol or {}).items()}
+        identity_terms_by_symbol = {str(k).upper(): v for k, v in (identity_terms_by_symbol or {}).items()}
+        descriptions_by_symbol = {str(k).upper(): v for k, v in (descriptions_by_symbol or {}).items()}
         tasks = [
-            self._generate_symbol_keywords(
+            self._generate_symbol_terms(
                 sym,
                 extraction_model,
                 persisted_terms=persisted_proxy_terms_by_symbol.get(str(sym).upper(), []),
+                company_name=company_names_by_symbol.get(str(sym).upper(), ""),
+                description=descriptions_by_symbol.get(str(sym).upper(), ""),
+                persisted_identity_terms=identity_terms_by_symbol.get(str(sym).upper(), []),
             )
             for sym in symbols
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
-        all_terms: set = set()
+        terms_by_symbol: Dict[str, Dict[str, Any]] = {}
         proxy_terms_by_symbol: Dict[str, List[str]] = {}
-        for sym, kws in zip(symbols, results):
-            if isinstance(kws, Exception):
-                kws = [sym.lower()]
-            proxy_terms_by_symbol[sym] = list(kws)
-            all_terms.update(kws)
+        for sym, res in zip(symbols, results):
+            if isinstance(res, Exception):
+                res = {"mode": "error", "identity_terms": [], "context_terms": [], "all_terms": [], "strict_ticker": True}
+            terms_by_symbol[sym] = res
+            proxy_terms_by_symbol[sym] = list(res["all_terms"])
 
         def _post_blob(post: Any) -> str:
             if isinstance(post, dict):
@@ -1382,68 +1448,65 @@ class SentimentEngine:
                 " ".join([str(title), str(summary), str(content), " ".join(kws_val)])
             )
 
-        # Precompute normalized blobs once per post.
         post_blobs_by_id: Dict[int, str] = {id(post): _post_blob(post) for post in posts}
+        verbose = bool(os.getenv("VERBOSE"))
 
-        # Build per-symbol article subsets first using post_matches_symbol_proxy_terms
-        # (so explicit is_macro=False suppresses macro-keyword hits on index ETFs
-        # from BOTH posts_by_symbol AND filtered_posts).
         exposure_hints_by_symbol: Dict[str, str] = {}
         posts_by_symbol: Dict[str, List[Any]] = {}
+        match_details_by_symbol: Dict[str, List[Dict[str, Any]]] = {}
         matched_post_ids: set[int] = set()
-        for sym, terms in proxy_terms_by_symbol.items():
-            if not terms:
-                posts_by_symbol[sym] = []
-                continue
-            sym_expanded = expand_proxy_terms_for_matching(terms)
-            sym_posts = [
-                post for post in posts
-                if post_matches_symbol_proxy_terms(post, post_blobs_by_id[id(post)], sym, sym_expanded)
-            ]
+        for sym, tinfo in terms_by_symbol.items():
+            sym_up = str(sym).upper()
+            company = company_names_by_symbol.get(sym_up, "")
+            sym_posts: List[Any] = []
+            details: List[Dict[str, Any]] = []
+            for idx, post in enumerate(posts):
+                cls = classify_post_for_symbol(
+                    post,
+                    post_blobs_by_id[id(post)],
+                    sym_up,
+                    company_name=company,
+                    identity_terms=tinfo["identity_terms"],
+                    context_terms=tinfo["context_terms"],
+                    strict_ticker=bool(tinfo.get("strict_ticker")),
+                )
+                if cls["match_type"] == "NONE":
+                    continue
+                sym_posts.append(post)
+                title = post.get("title") if isinstance(post, dict) else getattr(post, "title", "")
+                details.append({"index": idx, "title": str(title or "")[:160], **cls})
+                if verbose:
+                    print(
+                        f"[VERBOSE] Stage 1 match {sym_up} {cls['match_type']} "
+                        f"identity={cls['identity_hits']} context={cls['context_hits'][:5]} | {str(title or '')[:100]}"
+                    )
             posts_by_symbol[sym] = sym_posts
+            match_details_by_symbol[sym] = details
             matched_post_ids.update(id(p) for p in sym_posts)
+            exposure_hints_by_symbol[sym] = exposure_hint_from_matches([d["match_type"] for d in details])
 
         filtered: List[Any] = [post for post in posts if id(post) in matched_post_ids]
         print(
             f"Stage 1 keyword filter: {len(filtered)}/{len(posts)} articles matched"
             f" | strict isolation (no raw-pool fallback)"
         )
-
-        for sym in proxy_terms_by_symbol:
-            sym_posts = posts_by_symbol.get(sym, [])
-            if not sym_posts:
-                exposure_hints_by_symbol[sym] = "UNRELATED"
-            else:
-                ratio = len(sym_posts) / max(1, len(filtered))
-                if ratio >= 0.5:
-                    exposure_hints_by_symbol[sym] = "DIRECT"
-                elif ratio >= 0.15:
-                    exposure_hints_by_symbol[sym] = "INDIRECT"
-                else:
-                    exposure_hints_by_symbol[sym] = "BROAD"
-
         per_sym_summary = " | ".join(
-            f"{sym}: {len(posts_by_symbol.get(sym, []))} articles ({exposure_hints_by_symbol.get(sym, '?')})"
+            f"{sym}: {len(posts_by_symbol.get(sym, []))} articles ({exposure_hints_by_symbol.get(sym, '?')},"
+            f" {sum(1 for d in match_details_by_symbol.get(sym, []) if d['match_type'] == 'IDENTITY')} identity)"
             for sym in sorted(proxy_terms_by_symbol.keys())
         )
         print(f"Stage 1 per-symbol pools: {per_sym_summary}")
 
-        # Build keyword attribution: term hit counts + source breakdown per symbol.
+        # Keyword attribution: term hit counts + source breakdown per symbol.
         keyword_attribution_by_symbol: Dict[str, Dict[str, Any]] = {}
-        for sym, terms in proxy_terms_by_symbol.items():
+        for sym in proxy_terms_by_symbol:
             sym_posts = posts_by_symbol.get(sym, [])
-            sym_expanded = expand_proxy_terms_for_matching(terms)
             term_counts: Dict[str, int] = {}
+            for d in match_details_by_symbol.get(sym, []):
+                for t in list(d["identity_hits"]) + list(d["context_hits"]):
+                    term_counts[t] = term_counts.get(t, 0) + 1
             source_counts: Dict[str, int] = {}
             for post in sym_posts:
-                blob = post_blobs_by_id.get(id(post)) or _post_blob(post)
-                if sym.upper() in INDEX_ETF_SYMBOLS and post_has_explicit_non_macro_flag(post):
-                    if term_matches_blob(sym.lower(), blob):
-                        term_counts[sym.lower()] = term_counts.get(sym.lower(), 0) + 1
-                else:
-                    for t in sym_expanded:
-                        if term_matches_blob(t, blob):
-                            term_counts[t] = term_counts.get(t, 0) + 1
                 src_val = (
                     (post.get("source") or post.get("feed_name"))
                     if isinstance(post, dict)
@@ -1454,6 +1517,7 @@ class SentimentEngine:
             top_terms = sorted(term_counts.items(), key=lambda x: -x[1])[:10]
             keyword_attribution_by_symbol[sym] = {
                 "total_articles": len(sym_posts),
+                "identity_articles": sum(1 for d in match_details_by_symbol.get(sym, []) if d["match_type"] == "IDENTITY"),
                 "top_terms": [{"term": t, "count": c} for t, c in top_terms],
                 "source_breakdown": source_counts,
             }
@@ -1462,6 +1526,8 @@ class SentimentEngine:
             "filtered_posts": filtered,
             "posts_by_symbol": posts_by_symbol,
             "proxy_terms_by_symbol": proxy_terms_by_symbol,
+            "identity_terms_by_symbol": {s: list(t["identity_terms"]) for s, t in terms_by_symbol.items()},
+            "match_details_by_symbol": match_details_by_symbol,
             "exposure_hints_by_symbol": exposure_hints_by_symbol,
             "keyword_attribution_by_symbol": keyword_attribution_by_symbol,
             "keyword_generation_trace_by_symbol": {

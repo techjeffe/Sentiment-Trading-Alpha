@@ -30,7 +30,10 @@ from services.data_ingestion.yfinance_client import PriceClient
 from services.ollama import get_ollama_status
 from services.sentiment.engine import SentimentEngine, SentimentAnalysisResponse
 from services.sentiment.prompts import (
+    BUILTIN_IDENTITY_TERMS,
     INDEX_ETF_SYMBOLS,
+    classify_post_for_symbol,
+    exposure_hint_from_matches,
     format_stage2_proxy_appendix,
     format_symbol_specialist_context_prompt,
     expand_proxy_terms_for_matching,
@@ -170,6 +173,7 @@ class SentimentService:
         reasoning_model: Optional[str] = None,
         web_context_by_symbol: Optional[Dict[str, str]] = None,
         symbol_proxy_terms_by_symbol: Optional[Dict[str, List[str]]] = None,
+        symbol_identity_by_symbol: Optional[Dict[str, Dict[str, Any]]] = None,
         openai_base_url: Optional[str] = None,
         openai_model: Optional[str] = None,
         ollama_url: Optional[str] = None,
@@ -230,6 +234,9 @@ class SentimentService:
         if not posts or not raw_aggregated.strip():
             raise ValueError("No post content available for sentiment analysis")
 
+        identity_by_symbol: Dict[str, Dict[str, Any]] = {
+            str(k).upper(): dict(v or {}) for k, v in (symbol_identity_by_symbol or {}).items()
+        }
         # ── Stage 1: entity extraction (optional) ────────────────────────────────
         stage1_result: Optional[Dict[str, Any]] = None
         keyword_generation_trace_by_symbol: Dict[str, Any] = {}
@@ -246,6 +253,9 @@ class SentimentService:
                 symbols,
                 stage1_model,
                 persisted_proxy_terms_by_symbol=symbol_proxy_terms_by_symbol,
+                company_names_by_symbol={s: i.get("company_name", "") for s, i in identity_by_symbol.items()},
+                identity_terms_by_symbol={s: i.get("identity_terms", []) for s, i in identity_by_symbol.items()},
+                descriptions_by_symbol={s: i.get("description", "") for s, i in identity_by_symbol.items()},
             )
             print(f"Stage 1: keyword gen complete — {len(stage1_result['filtered_posts'])}/{len(posts)} articles passed filter")
             print(f"[DEBUG] stage1_result keys: {list(stage1_result.keys()) if stage1_result else 'None'}")
@@ -274,31 +284,34 @@ class SentimentService:
             matched_post_ids: set[int] = set()
             analysis_posts = []
             for sym in symbols:
+                ident = identity_by_symbol.get(sym.upper(), {})
+                company = str(ident.get("company_name") or "")
                 raw_terms = list(
                     symbol_proxy_terms_by_symbol.get(sym.upper())
                     or SYMBOL_RELEVANCE_TERMS.get(sym.upper())
-                    or [sym.lower()]
+                    or []
                 )
                 proxy_terms_by_symbol[sym] = raw_terms
-                expanded = expand_proxy_terms_for_matching(raw_terms)
-                sym_matched = [
-                    p for p in posts
-                    if post_matches_symbol_proxy_terms(p, self._post_match_blob(p), sym, expanded)
-                ]
+                strict = not company and sym.upper() not in BUILTIN_IDENTITY_TERMS
+                sym_matched = []
+                match_types: List[str] = []
+                for p in posts:
+                    cls = classify_post_for_symbol(
+                        p, self._post_match_blob(p), sym,
+                        company_name=company,
+                        identity_terms=list(ident.get("identity_terms") or BUILTIN_IDENTITY_TERMS.get(sym.upper(), [])),
+                        context_terms=raw_terms,
+                        strict_ticker=strict,
+                    )
+                    if cls["match_type"] != "NONE":
+                        sym_matched.append(p)
+                        match_types.append(cls["match_type"])
                 posts_by_symbol[sym] = sym_matched
+                exposure_hints_by_symbol[sym] = exposure_hint_from_matches(match_types)
                 for p in sym_matched:
                     if id(p) not in matched_post_ids:
                         matched_post_ids.add(id(p))
                         analysis_posts.append(p)
-            for sym in symbols:
-                cnt = len(posts_by_symbol.get(sym) or [])
-                if cnt == 0:
-                    exposure_hints_by_symbol[sym] = "UNRELATED"
-                else:
-                    ratio = cnt / max(1, len(analysis_posts))
-                    exposure_hints_by_symbol[sym] = (
-                        "DIRECT" if ratio >= 0.5 else "INDIRECT" if ratio >= 0.15 else "BROAD"
-                    )
             keyword_generation_trace_by_symbol = {}
             keyword_attribution_by_symbol = {}
             stage_metrics["stage1"] = {
@@ -308,6 +321,19 @@ class SentimentService:
                 "item_count": len(analysis_posts),
                 "reason": "no model available for stage 1",
                 "input_articles": len(posts),
+            }
+
+        # Top matched identity/context terms per symbol, shown to Stage 2 as match evidence.
+        match_hits_by_symbol: Dict[str, Dict[str, List[str]]] = {}
+        for _sym, _details in ((stage1_result or {}).get("match_details_by_symbol") or {}).items():
+            _counts: Dict[str, Dict[str, int]] = {"identity": {}, "context": {}}
+            for _d in _details:
+                for _t in _d.get("identity_hits", []):
+                    _counts["identity"][_t] = _counts["identity"].get(_t, 0) + 1
+                for _t in _d.get("context_hits", []):
+                    _counts["context"][_t] = _counts["context"].get(_t, 0) + 1
+            match_hits_by_symbol[_sym] = {
+                kind: [t for t, _ in sorted(c.items(), key=lambda x: -x[1])[:8]] for kind, c in _counts.items()
             }
 
         aggregated = (
@@ -423,7 +449,12 @@ class SentimentService:
                 specialist_focus=self._symbol_specialist_focus(symbol, prompt_overrides),
                 model_override=effective_reasoning_model,
                 proxy_context=format_stage2_proxy_appendix(
-                    symbol, proxy_terms_by_symbol.get(symbol, []), exposure_hints_by_symbol.get(symbol, "")
+                    symbol,
+                    list(match_hits_by_symbol.get(symbol, {}).get("context") or proxy_terms_by_symbol.get(symbol, [])),
+                    exposure_hints_by_symbol.get(symbol, ""),
+                    company_name=str(identity_by_symbol.get(symbol.upper(), {}).get("company_name") or ""),
+                    description=str(identity_by_symbol.get(symbol.upper(), {}).get("description") or ""),
+                    identity_terms=list(match_hits_by_symbol.get(symbol, {}).get("identity") or []),
                 ),
                 web_research_context=web_context_by_symbol.get(symbol, ""),
             )

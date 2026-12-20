@@ -295,11 +295,21 @@ The **Trade List** lets you save interesting symbols and — most importantly �
 When you click "Start Trading" on any symbol in your Trade List:
 1. ✅ **Adds the symbol to tracked symbols** — The analysis pipeline will now include it automatically
 2. ✅ **Downloads price history** — Gets historical data for backtesting
-3. ✅ **Generates search keywords** — Creates terms for sentiment analysis
+3. ✅ **Resolves the company and generates match terms** — Looks up the company name and a one-line business description, then builds identity terms (name, products) and context terms (industry language) for matching news. See [How news is matched to a symbol](#how-news-is-matched-to-a-symbol)
 4. ✅ **Updates your list** — Moves the opportunity to "trading" status
 5. ✅ **Runs the trading engine immediately** — A background analysis of your full tracked set (trigger `start_trading`) produces the new symbol's first signal right away, instead of waiting for the next scheduled run. If another analysis is already running it is skipped and the symbol is picked up on the next run.
 
 **The result:** The symbol is analyzed by the trading engine as soon as you click Start Trading.
+
+### How news is matched to a symbol
+Stage 1 decides which articles are about which symbol before any AI reasoning happens:
+- **Identity match** — the article names the company, one of its products, or the ticker in an unambiguous form (`$NOW`, `(NYSE:NET)`, `NASDAQ: NET`). Only identity matches count as **DIRECT** exposure.
+- **Context match** — only industry, supplier or macro language matched. These are **INDIRECT** at most and never DIRECT.
+- **No match** — the article is ignored for that symbol and the AI may answer `UNRELATED`.
+- **Ticker words** — tickers that are ordinary words (`NOW`, `NET`) never match the plain word ("for now", "net income"); they need the company name or a ticker form. Ticker forms are checked against the original-case text.
+- **Company name needed** — set it under Admin → Symbols & Feeds (company alias) or let it resolve automatically. If none resolves, the log says so and the symbol uses strict ticker matching only; the AI is never asked to guess what a ticker is.
+- **Your own terms** — terms you edit in the Admin UI are marked manual and are not overwritten by the 30-day regeneration.
+- **See it working** — run with `VERBOSE=1` to print each match's type and matched terms.
 
 ### What the Trade List score means:
 The 0–100 score is an **evidence rating**, then **gated by the analysis verdict**:

@@ -43,6 +43,9 @@ def test_extract_relevant_articles_uses_persisted_terms_without_llm_call():
             symbols=["NVDA"],
             extraction_model="dummy",
             persisted_proxy_terms_by_symbol={"NVDA": ["nvidia", "datacenter"]},
+            # #117: custom symbols need a resolved company name; without one Stage 1
+            # falls back to strict ticker matching instead of trusting stored terms.
+            company_names_by_symbol={"NVDA": "NVIDIA Corporation"},
         )
         assert result["proxy_terms_by_symbol"]["NVDA"] == ["nvidia", "datacenter"]
         assert len(result["filtered_posts"]) == 1

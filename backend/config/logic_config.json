@@ -43,9 +43,9 @@
     },
     "_comment_short_multiplier": "Asymmetric gate: a SHORT entry needs |directional_score| >= entry_threshold * short_multiplier. SHORTs have been net-negative in paper trading and flagged in 6 of 9 weekly feedback reports.",
     "short_multiplier": 1.1,
-    "_comment_by_symbol_auto": "Auto-calibration of by_symbol from trailing closed paper trades, run by the weekly Friday feedback job. A symbol with >= min_trades closed trades in window_days and negative edge (total P&L <= 0 or profit factor < 1) gets its threshold raised by step (capped at max_threshold); a symbol with profit factor >= relax_profit_factor gets stepped back down toward the global normal threshold. The middle band keeps the current value (hysteresis). Set enabled=false to freeze the hand-seeded map.",
+    "_comment_by_symbol_auto": "Auto-calibration of by_symbol from trailing closed paper trades, run by the weekly Friday feedback job. A symbol with >= min_trades closed trades in window_days and negative edge (total P&L <= 0 or profit factor < 1) gets its threshold raised by step (capped at max_threshold); a symbol with profit factor >= relax_profit_factor gets stepped back down toward the global normal threshold. The middle band keeps the current value (hysteresis). Set enabled=false to freeze the hand-seeded map. Disabled by #117 until trades are re-based on corrected entity linking, because it tuned thresholds on trades made from wrong symbol-to-article mappings.",
     "by_symbol_auto": {
-      "enabled": true,
+      "enabled": false,
       "min_trades": 20,
       "window_days": 90,
       "step": 0.05,

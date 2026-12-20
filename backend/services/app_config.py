@@ -318,6 +318,18 @@ def _normalize_symbol_proxy_terms_generated_at(data: Any, allowed_symbols: List[
     return normalized
 
 
+def _normalize_symbol_proxy_terms_meta(data: Any, allowed_symbols: List[str]) -> Dict[str, Dict[str, Any]]:
+    if not isinstance(data, dict):
+        return {}
+    allowed = set(allowed_symbols)
+    normalized: Dict[str, Dict[str, Any]] = {}
+    for symbol, entry in data.items():
+        sym = _normalize_symbol(symbol)
+        if sym in allowed and isinstance(entry, dict):
+            normalized[sym] = dict(entry)
+    return normalized
+
+
 def _normalize_rss_article_limits(data: Any) -> Dict[str, int]:
     limits = dict(DEFAULT_RSS_ARTICLE_LIMITS)
     if isinstance(data, dict):
@@ -662,6 +674,10 @@ def _maybe_import_legacy_app_config(db: Session) -> AppConfig | None:
         ),
         symbol_proxy_terms_generated_at=_normalize_symbol_proxy_terms_generated_at(
             parse_json(row_value("symbol_proxy_terms_generated_at", {}), {}),
+            build_supported_symbols(legacy_custom_symbols),
+        ),
+        symbol_proxy_terms_meta=_normalize_symbol_proxy_terms_meta(
+            parse_json(row_value("symbol_proxy_terms_meta", {}), {}),
             build_supported_symbols(legacy_custom_symbols),
         ),
         display_timezone=_normalize_display_timezone(row_value("display_timezone", "")),
@@ -1023,6 +1039,7 @@ def get_or_create_app_config(db: Session) -> AppConfig:
         symbol_company_aliases={},
         symbol_proxy_terms={},
         symbol_proxy_terms_generated_at={},
+        symbol_proxy_terms_meta={},
         display_timezone="",
         enabled_rss_feeds=DEFAULT_RSS_FEED_URLS.copy(),
         custom_rss_feeds=[],
@@ -1121,10 +1138,20 @@ def update_app_config(db: Session, payload: Dict[str, Any]) -> AppConfig:
             build_supported_symbols(custom_symbols),
         )
     if "symbol_proxy_terms" in payload:
+        previous_terms = dict(getattr(config, "symbol_proxy_terms", {}) or {})
         config.symbol_proxy_terms = _normalize_symbol_proxy_terms(
             payload.get("symbol_proxy_terms"),
             build_supported_symbols(custom_symbols),
         )
+        # Terms a user edits through the UI are marked manual so regeneration and the
+        # #117 migration never discard them.
+        meta = _normalize_symbol_proxy_terms_meta(
+            getattr(config, "symbol_proxy_terms_meta", {}), build_supported_symbols(custom_symbols)
+        )
+        for sym, new_terms in config.symbol_proxy_terms.items():
+            if new_terms != previous_terms.get(sym):
+                meta[sym] = {**meta.get(sym, {}), "schema_version": 2, "source": "manual"}
+        config.symbol_proxy_terms_meta = meta
     else:
         config.symbol_proxy_terms = _normalize_symbol_proxy_terms(
             getattr(config, "symbol_proxy_terms", {}),
@@ -1539,6 +1566,10 @@ def config_to_dict(config: AppConfig) -> Dict[str, Any]:
         ),
         "symbol_proxy_terms_generated_at": _normalize_symbol_proxy_terms_generated_at(
             getattr(config, "symbol_proxy_terms_generated_at", {}),
+            build_supported_symbols(custom_symbols),
+        ),
+        "symbol_proxy_terms_meta": _normalize_symbol_proxy_terms_meta(
+            getattr(config, "symbol_proxy_terms_meta", {}),
             build_supported_symbols(custom_symbols),
         ),
         "display_timezone": _normalize_display_timezone(getattr(config, "display_timezone", "")),
