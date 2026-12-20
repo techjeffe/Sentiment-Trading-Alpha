@@ -43,7 +43,7 @@ sys.path.append(str(Path(__file__).resolve().parent))
 import replay_lib as rl  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-LIVE_DB = ROOT / "trading_system.db"
+LIVE_DB = Path(os.environ.get("ARCHIVE_LIVE_DB") or (ROOT / "trading_system.db"))  # opened read-only
 SEED_DB = Path(os.environ.get("ARCHIVE_SEED_DB") or (ROOT / "archive_seed.db"))
 NY = ZoneInfo("America/New_York")
 VERBOSE = os.environ.get("VERBOSE", "") not in ("", "0")
@@ -384,7 +384,17 @@ async def run(args: argparse.Namespace) -> None:
         n_open = ledger.restore(restore_open_trades(conn), next_slot)
         if n_open:
             print(f"[seed] resumed with {n_open} open position(s) restored", flush=True)
-    proxy_terms = {str(k).upper(): list(v or []) for k, v in (cfg.get("symbol_proxy_terms") or {}).items()}
+    # Part A entity linking: resolve company identity once, and start with NO stored terms. The copy of
+    # symbol_proxy_terms in the archive DB predates #117 and targets the wrong companies; identity and
+    # context terms are regenerated from the company name by the local model (cached in the LLM cache).
+    from services.symbol_proxy_terms import resolve_symbol_identity
+    _idcfg = SimpleNamespace(symbol_company_aliases=cfg.get("symbol_company_aliases") or {}, symbol_proxy_terms_meta={})
+    identity_by_symbol: Dict[str, Dict[str, Any]] = {}
+    for _s in symbols:
+        _id = await resolve_symbol_identity(_idcfg, _s)
+        identity_by_symbol[_s] = {**_id, "identity_terms": []}
+        print(f"[seed] identity {_s}: {_id['company_name'] or '(unresolved -> strict ticker matching)'}", flush=True)
+    proxy_terms: Dict[str, List[str]] = {}
     sentiment = SentimentService(price_cache=None, logic_config=LOGIC)
     signal = SignalService(logic_config=LOGIC)
     risk_profile = str(cfg.get("risk_profile") or "standard")
@@ -442,7 +452,7 @@ async def run(args: argparse.Namespace) -> None:
                     posts=posts, symbols=active, price_context=price_context,
                     prompt_overrides=cfg.get("symbol_prompt_overrides") or {},
                     model_name=model, extraction_model=model, reasoning_model=model,
-                    symbol_proxy_terms_by_symbol=proxy_terms, now_ts=now_utc,
+                    symbol_proxy_terms_by_symbol=proxy_terms, symbol_identity_by_symbol=identity_by_symbol, now_ts=now_utc,
                 )
                 # Real matched-article count (was always 0: the key it read is not in this trace).
                 _det = (((trace.get("stage_metrics") or {}).get("stage2") or {}).get("details") or {})
