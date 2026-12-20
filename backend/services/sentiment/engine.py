@@ -1211,9 +1211,11 @@ class SentimentEngine:
         max_tokens: Optional[int] = None,
         response_schema: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        # Cloud backends (OpenAI / vLLM / omlx) handle concurrency natively — no semaphore.
-        # The semaphore is only needed for local Ollama (single GPU, one request at a time).
-        if self.inference_backend in ("openai", "vllm", "omlx"):
+        # Cloud OpenAI-compatible APIs handle concurrency natively — no semaphore.
+        # Local servers (Ollama, llama.cpp / vLLM, oMLX) are limited by `ollama_parallel_slots`
+        # (default 1): a single-slot server answers one request at a time, so firing them all
+        # at once only queues the later ones past the client timeout (#133).
+        if self.inference_backend == "openai":
             return await asyncio.to_thread(
                 self._call_ollama_sync,
                 prompt,
