@@ -492,6 +492,8 @@ async def _auto_analysis_scheduler_loop():
                 print(f"[auto-analysis] Starting scheduled analysis (interval: {interval_minutes} min)")
                 
                 # Run the analysis
+                _run_marked = False
+                request_id = None
                 try:
                     # Get tracked symbols from config
                     symbols = config.tracked_symbols or ["USO", "IBIT", "QQQ", "SPY"]
@@ -499,6 +501,12 @@ async def _auto_analysis_scheduler_loop():
                     # Generate request ID for tracking
                     import uuid
                     request_id = str(uuid.uuid4())
+                    try:
+                        from services.app_config import mark_analysis_started
+                        mark_analysis_started(db, request_id)
+                        _run_marked = True
+                    except Exception as mark_exc:
+                        print(f"[auto-analysis] Warning: could not record run start: {mark_exc}")
                     
                     # Create analysis request with defaults
                     request = AnalysisRequest(
@@ -553,6 +561,15 @@ async def _auto_analysis_scheduler_loop():
                         details={},
                         error=str(exc),
                     )
+                finally:
+                    # Record completion on success AND failure so the next run waits a full
+                    # interval (a failing run must not retry every 60 s loop) (#135).
+                    if _run_marked:
+                        try:
+                            from services.app_config import mark_analysis_completed
+                            mark_analysis_completed(db, request_id)
+                        except Exception as mark_exc:
+                            print(f"[auto-analysis] Warning: could not record run completion: {mark_exc}")
                     
             finally:
                 if db:
