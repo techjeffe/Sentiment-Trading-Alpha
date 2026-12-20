@@ -1,5 +1,19 @@
 # Release Notes
 
+## 🧪 News risk filters tested: none helps (#121)
+
+- New developer script `backend/scripts/risk_filter_eval.py` tests five pre-registered filters (bearish lean, high bluster, earnings event, policy event, no matched news) against random filters on the long-everything baseline, for both Plutus and Qwen runs.
+- Result on the Jun-Sep 2026 development data: no filter beats random in both models and both halves. Nothing in live trading changes.
+
+## 🎯 Entity linking: stricter DIRECT, generic phrases demoted (#124, #128)
+
+- **DIRECT now needs the company in the title or summary** (#124), and titles that are market wraps, mover lists or multi-company headlines are demoted to INDIRECT. On the 200 human-labelled pairs DIRECT precision went from 62% to 94% (in-sample: the rules were designed on that sample, so expect less on new data; DIRECT volume is lower). Configurable under `entity_linking.direct_demotion`.
+- **Generic identity phrases are demoted** (#128): a model-proposed identity term with no company-name token (for example "memory chips" for Micron) must co-occur with the company in at least half of the archive articles that contain it, otherwise it becomes a context term. Configurable under `entity_linking.identity_validation`.
+
+## 🛠️ Docker builds from a Windows checkout (#125)
+
+- `.gitattributes` forces LF line endings on `*.sh`, so `start.sh` no longer breaks the container on Windows clones.
+
 ## 📰 Opinion and "theory" articles are now ignored (#122)
 
 - Evergreen pieces such as price predictions, "Is X a buy?", "Should you buy...", "X vs. Y: which is the better buy", "History says..." and "N stocks to buy" are dropped by title before entity matching and analysis. They name a company but carry no event.
