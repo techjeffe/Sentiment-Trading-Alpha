@@ -1,5 +1,11 @@
 # Release Notes
 
+## 🧩 New symbols get their terms generated on oMLX / OpenAI-compatible backends (#139)
+
+- Adding a symbol in Admin queues background term generation, but with the `omlx` or `openai` backend it called api.openai.com instead of your configured endpoint ("not a valid model ID"), so the symbol stayed at "no relevant articles". Term generation now uses the saved base URL, provider and backend.
+- The red-team review step had the same defect and failed (non-fatally) on every run; it now uses the configured endpoint too.
+- Placeholder terms (such as `...`) are rejected and never stored; a symbol whose stored terms are only placeholders is treated as having none and regenerates.
+
 ## 🌐 Tailscale addresses accepted for local LLM servers (#137)
 
 - `http://` base URLs for OpenAI-compatible, omlx and vLLM servers are only allowed on private networks, and the check did not recognise Tailscale (CGNAT `100.64.0.0/10`) addresses. Saving something like `http://100.106.251.76:11434/v1` was silently ignored. Those addresses now count as private; public `http://` addresses are still rejected.
