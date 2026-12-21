@@ -25,6 +25,7 @@ from services.app_config import (
 from services.ollama import get_ollama_status
 from services.paper_trading import close_positions_for_removed_symbols
 from services.remote_snapshot import trigger_remote_snapshot_delivery
+from services.sentiment.engine import engine_overrides_from_config
 from services.symbol_proxy_terms import (
     PROXY_TERMS_SCHEMA_VERSION,
     ensure_symbol_proxy_terms_fresh,
@@ -362,6 +363,7 @@ async def refresh_custom_symbol_keywords(
     symbol_proxy_terms = dict(getattr(config, "symbol_proxy_terms", {}) or {})
     meta_map = {str(k).upper(): dict(v) for k, v in (getattr(config, "symbol_proxy_terms_meta", {}) or {}).items() if isinstance(v, dict)}
     traces: Dict[str, Dict[str, Any]] = {}
+    engine_overrides = engine_overrides_from_config(config)
     for symbol in symbols:
         identity = await resolve_symbol_identity(config, symbol)
         if not identity["company_name"]:
@@ -373,6 +375,7 @@ async def refresh_custom_symbol_keywords(
             force_refresh=True,
             company_name=identity["company_name"],
             description=identity["description"],
+            engine_overrides=engine_overrides,
         )
         normalized_symbol = str(result.get("symbol") or symbol).upper().strip()
         terms = list(result.get("terms") or [])

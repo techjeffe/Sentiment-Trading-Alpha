@@ -46,7 +46,7 @@ from services.data_ingestion.worker import build_analysis_posts
 from services.data_ingestion.yfinance_client import PriceClient
 from services.data_ingestion.market_validation import MarketValidationClient
 from services.ollama import get_llm_backend_status
-from services.sentiment.engine import SentimentEngine
+from services.sentiment.engine import SentimentEngine, engine_overrides_from_config
 from services.regime import market_regime_from_price_context
 from services.sentiment.prompts import (
     get_symbol_specialist_focus,
@@ -755,6 +755,7 @@ async def rerun_analysis_snapshot(
             red_team_review, red_team_debug = signal_service.run_red_team_review(
                 model_name=rerun_reasoning or effective_model,
                 context={"raw_context": json.dumps(red_team_context, ensure_ascii=True, default=str, indent=2)},
+                engine_overrides=engine_overrides_from_config(config),
             )
             trading_signal = signal_service.build_consensus_trading_signal(
                 blue_team_signal=blue_team_signal,

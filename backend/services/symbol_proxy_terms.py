@@ -3,11 +3,11 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import asyncio
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from services.sentiment.engine import SentimentEngine, _keyword_trace_cache
+from services.sentiment.engine import SentimentEngine, _keyword_trace_cache, engine_overrides_from_config
 from services.sentiment.prompts import TICKER_PROXY_MAP
 
 PROXY_TERMS_TTL_DAYS = 30
@@ -17,6 +17,8 @@ def _normalize_terms(terms: List[str]) -> List[str]:
     normalized: List[str] = []
     for term in terms:
         value = str(term or "").strip().lower()
+        if not any(ch.isalnum() for ch in value):
+            continue  # placeholder junk such as "..." must never be stored as a term (#139)
         if value and value not in normalized:
             normalized.append(value)
         if len(normalized) >= 50:
@@ -77,6 +79,7 @@ async def generate_proxy_terms_for_symbol(
     force_refresh: bool = False,
     company_name: str = "",
     description: str = "",
+    engine_overrides: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """
     Generate identity + context terms for one symbol using existing Stage 1 logic.
@@ -87,7 +90,7 @@ async def generate_proxy_terms_for_symbol(
     if not sym:
         return {"symbol": "", "terms": [], "identity_terms": [], "trace": {"mode": "invalid", "error": "empty symbol"}}
 
-    engine = SentimentEngine(model_name=model_name)
+    engine = SentimentEngine(model_name=model_name, overrides=engine_overrides or None)
 
     if force_refresh:
         # Bypass in-memory cache to force a fresh LLM generation/fallback pass.
@@ -165,13 +168,14 @@ async def ensure_symbol_proxy_terms_fresh(
     }
     now = datetime.now(timezone.utc)
     changed = False
+    engine_overrides = engine_overrides_from_config(config)
 
     for raw_symbol in symbols:
         sym = str(raw_symbol or "").upper().strip()
         if not sym or sym in TICKER_PROXY_MAP:
             continue
 
-        existing_terms = symbol_proxy_terms.get(sym)
+        existing_terms = _normalize_terms(list(symbol_proxy_terms.get(sym) or []))
         generated_at_raw = generated_at_map.get(sym)
 
         stale = force or not existing_terms
@@ -207,6 +211,7 @@ async def ensure_symbol_proxy_terms_fresh(
             force_refresh=force,
             company_name=identity["company_name"],
             description=identity["description"],
+            engine_overrides=engine_overrides,
         )
         terms = list(result.get("terms") or [])
         identity_terms = list(result.get("identity_terms") or [])

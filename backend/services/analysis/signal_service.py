@@ -740,13 +740,14 @@ class SignalService:
         self,
         model_name: str,
         context: Dict[str, Any],
+        engine_overrides: Optional[Dict[str, str]] = None,
     ) -> tuple[Optional[RedTeamReview], Optional[RedTeamDebug]]:
         """Run the red-team review against an Ollama model."""
         from services.sentiment.prompts import format_red_team_review_prompt
 
         print(f"[red-team] starting review — model={model_name}")
         prompt = format_red_team_review_prompt(context.get("raw_context", ""))
-        engine = SentimentEngine(model_name=model_name)
+        engine = SentimentEngine(model_name=model_name, overrides=engine_overrides or None)
         try:
             raw = engine._call_ollama_sync(prompt, model_override=model_name, force_json=True, max_tokens=700)
             raw_text = engine._strip_thinking(raw.get("response", ""))

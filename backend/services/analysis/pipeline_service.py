@@ -24,7 +24,7 @@ from config.market_constants import SYMBOL_RELEVANCE_TERMS
 from schemas.analysis import AnalysisRequest, AnalysisResponse, SentimentScore, TradingSignal, BacktestResults
 from services.analysis.cache_service import PriceCacheService
 from services.analysis.sentiment_service import SentimentService
-from services.sentiment.engine import SentimentEngine
+from services.sentiment.engine import SentimentEngine, engine_overrides_from_config
 from services.symbol_proxy_terms import build_symbol_identity_map, ensure_symbol_proxy_terms_fresh
 from services.analysis.signal_service import SignalService
 from services.analysis.market_data_service import MarketDataService
@@ -431,6 +431,7 @@ class PipelineService:
                         self._signal.run_red_team_review,
                         model_name=red_model,
                         context={"raw_context": json.dumps(red_context, ensure_ascii=True, default=str, indent=2)},
+                        engine_overrides=engine_overrides_from_config(config),
                     )
                     consensus_signal = self._signal.build_consensus_trading_signal(
                         blue_team_signal=blue_team_signal,

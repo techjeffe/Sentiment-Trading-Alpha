@@ -2113,3 +2113,31 @@ class SentimentEngine:
             else:
                 del self._cache[key]
         return None
+
+
+def engine_overrides_from_config(config: Any, *, apply_backend: bool = True) -> Dict[str, str]:
+    """Admin-configured LLM endpoint settings for a bare SentimentEngine (#139).
+
+    The analysis path forwards these explicitly; any other code that builds its own engine
+    (term generation, red-team review) must too, or omlx/openai calls go to api.openai.com.
+    Also pins the class-level backend to the saved config so it is never stale.
+    """
+    if config is None:
+        return {}
+    if apply_backend:
+        backend = str(getattr(config, "inference_backend", "") or "").strip()
+        if backend:
+            SentimentEngine.set_backend(backend)
+    out: Dict[str, str] = {}
+    for key, attr in (
+        ("ollama_url", "ollama_url"),
+        ("vllm_url", "vllm_url"),
+        ("openai_base_url", "openai_base_url"),
+        ("openai_model", "openai_model"),
+        ("cloud_provider", "cloud_provider"),
+    ):
+        value = str(getattr(config, attr, "") or "").strip()
+        if value:
+            out[key] = value
+    return out
+
