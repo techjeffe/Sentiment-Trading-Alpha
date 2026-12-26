@@ -509,5 +509,9 @@
     "sec_filings_days": 90,
     "processed_items_prune_after_days": 30,
     "trade_list_days": 7
+  },
+  "llm_fallback": {
+    "_comment": "Only for an OpenAI-compatible router that sends X-LLM-Backend headers. List the backends you trust to open positions; if any call in a run was answered by another, the run only manages existing positions. Empty = off. The LLM_PRIMARY_BACKENDS env var (comma separated) overrides this list.",
+    "primary_backends": []
   }
 }

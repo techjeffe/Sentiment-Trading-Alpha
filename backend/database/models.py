@@ -630,6 +630,19 @@ class DecisionLogRun(DecisionLogBase):
     duration_ms = Column(Integer, nullable=True)
 
 
+class DecisionLogLlm(DecisionLogBase):
+    """Which LLM backend and model answered calls in one run (only when the server says)."""
+    __tablename__ = "decision_log_llm"
+
+    id = Column(Integer, primary_key=True)
+    run_id = Column(String(64), nullable=False, index=True)
+    backend = Column(String(64), nullable=False)
+    model = Column(String(128), nullable=True)
+    calls = Column(Integer, nullable=False)
+    is_fallback = Column(Boolean, nullable=False, default=False)
+    recorded_at = Column(DateTime(timezone=True), nullable=False)
+
+
 class DecisionLogSymbol(DecisionLogBase):
     """One row per symbol per analysis run."""
     __tablename__ = "decision_log_symbol"

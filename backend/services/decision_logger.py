@@ -31,6 +31,7 @@ from database.models import (
     DecisionLogTrade,
     DecisionLogTradeEvent,
     DecisionLogDecisionDiff,
+    DecisionLogLlm,
 )
 
 # ── Helpers ──────────────────────────────────────────────────────────────
@@ -366,3 +367,19 @@ def ensure_decision_log_tables():
 
 # Singleton instance
 logger = DecisionLogger()
+
+
+def record_llm_usage(run_id: str, usage) -> None:
+    """Store ``(backend, model, calls, is_fallback)`` rows for a run. Never raises."""
+    db = DecisionLogSessionLocal()
+    try:
+        now = datetime.now(timezone.utc)
+        for backend, model, calls, is_fallback in usage:
+            db.add(DecisionLogLlm(run_id=run_id, backend=backend, model=model,
+                                  calls=calls, is_fallback=is_fallback, recorded_at=now))
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        print(f"[decision-log] could not record LLM usage: {exc}")
+    finally:
+        db.close()

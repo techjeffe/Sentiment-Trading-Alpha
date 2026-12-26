@@ -22,6 +22,8 @@ from urllib.parse import urlparse
 
 import requests
 
+from services import llm_provenance
+
 
 def _is_private_url(url: str) -> bool:
     """Check if a URL resolves to a private/reserved IP address range."""
@@ -214,6 +216,7 @@ def call_openai_chat_sync(
                 content = choices[0].get("message", {}).get("content", "")
                 # Clean the response to extract valid JSON
                 content = _clean_json_response(content)
+                llm_provenance.record(response.headers)
                 print(f"OpenAI [{model}] completed in {latency:.1f}ms (json_schema) (input={data.get('usage', {}).get('prompt_tokens', '?')}t output={data.get('usage', {}).get('completion_tokens', '?')}t)")
                 return {"response": content}
         except requests.exceptions.HTTPError as e:
@@ -259,6 +262,7 @@ def call_openai_chat_sync(
         choices = data.get("choices", [])
         if not choices:
             raise ValueError("OpenAI API returned empty choices array")
+        llm_provenance.record(response.headers)
 
         message = choices[0].get("message", {})
         content = message.get("content", "")

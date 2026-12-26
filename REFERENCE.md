@@ -204,6 +204,22 @@ NYT sessions typically last 30 days. When articles start showing short lengths a
 
 ---
 
+## LLM Routers and Fallback Models
+
+**Why.** Local inference is not always available: the machine may be busy (a game holding the GPU), asleep, or away from home. A small OpenAI-compatible router can fail over to another machine or a hosted model so analysis keeps running. A fallback is often a smaller or different model from the one you tuned with, so it should not be allowed to take on new risk unnoticed.
+
+**What STA does.** With the `openai` or `omlx` backend pointed at such a router, STA reads two optional response headers, `X-LLM-Backend` and `X-LLM-Model`.
+
+- Each run's backends, models and call counts are stored in `decision_log_llm` (decision log database), keyed by the analysis request id.
+- Primary backends are listed in `llm_fallback.primary_backends` (`logic_config.json`) or `LLM_PRIMARY_BACKENDS`.
+- If any call in a run was answered by a non-primary backend, nothing is opened or added to (`skipped`, reason `fallback_llm_manage_only`). Existing positions are still closed and managed, so a reversed signal closes without opening the opposite side.
+
+No headers, or no primary list, means no change in behaviour. The router should retry only the model request; STA's order submission happens once, after analysis.
+
+**Limits.** The rule covers the calls made during the run itself. Data cached from earlier calls (keyword lists, EDGAR filing reads) is not re-checked, and a fallback signal still counts toward `entry_confirmation` streaks.
+
+---
+
 ## Schema Migration Reference
 
 The backend runs `migrate.py` automatically on every startup. This table is for reference only — no manual SQL is required.

@@ -38,6 +38,8 @@ from services.app_config import (
     MAX_TRADE_RETENTION_DAYS,
 )
 from database.run_scope import portfolio_runs, ticker_runs
+from services import llm_provenance
+from services.decision_logger import record_llm_usage
 
 
 class PersistenceService:
@@ -552,8 +554,17 @@ class PersistenceService:
                             "holding_minutes": _cv["holding_minutes"].get("VOLATILE_EVENT", 60),
                             "atr_pct": 0.0,
                         })
+                # Record who answered, and hold back new positions if a fallback did.
+                _llm_used = llm_provenance.summary()
+                _fallback = sorted({backend for backend, _, _, is_fallback in _llm_used if is_fallback})
+                if _llm_used:
+                    record_llm_usage(request_id, _llm_used)
+                if _fallback:
+                    print(f"[paper] fallback LLM used ({', '.join(_fallback)}): managing existing positions only")
+
                 if recs_for_paper:
                     _paper_actions = paper_process_signals(
+                        allow_new_positions=not _fallback,
                         db=db,
                         recommendations=recs_for_paper,
                         quotes_by_symbol=quotes_by_symbol,

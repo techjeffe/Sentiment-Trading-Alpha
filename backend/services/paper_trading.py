@@ -1273,6 +1273,7 @@ def process_signals(
     request_id: str,
     trade_amount: Optional[float] = None,
     has_fresh_news_by_symbol: Optional[Dict[str, bool]] = None,
+    allow_new_positions: bool = True,
 ) -> List[Dict[str, Any]]:
     """
     Process all per-symbol recommendations from one analysis run.
@@ -1286,6 +1287,8 @@ def process_signals(
     - Direction flip → always close old and open new (overrides conviction window)
     - HOLD signal + active conviction window → keep position (window protects it)
     - HOLD signal + expired/no window → close position, go flat
+    - allow_new_positions=False → nothing is opened or added to; existing positions
+      are still closed and managed (used when a fallback LLM produced the signals)
     """
     from database.models import PaperTrade
 
@@ -1933,7 +1936,7 @@ def process_signals(
                 _stage_order = {"probe": 0, "building": 1, "full": 2}
                 _rec_rank = _stage_order.get(_rec_ramp_stage, 0)
                 _pos_rank = _stage_order.get(_pos_ramp_stage, 0)
-                if _rec_rank > _pos_rank:
+                if _rec_rank > _pos_rank and allow_new_positions:
                     open_pos.ramp_stage = _rec_ramp_stage
                     open_pos.ramp_promotion_count = (int(getattr(open_pos, "ramp_promotion_count", None) or 0) + 1)
                     print(f"[paper] {underlying}: ramp promoted {_pos_ramp_stage}→{_rec_ramp_stage} (×{open_pos.ramp_promotion_count})")
@@ -1944,7 +1947,7 @@ def process_signals(
                 # Only apply the ramp cap to the actual accumulation delta so we
                 # don't accumulate when the full-size signal would exceed capacity.
                 _accum_amount = 0.0
-                if _new_suggested > _cur_amount and _cur_amount < _max_amount:
+                if allow_new_positions and _new_suggested > _cur_amount and _cur_amount < _max_amount:
                     _raw_accum = min(_new_suggested - _cur_amount, _max_amount - _cur_amount)
                     _accum_amount = max(_raw_accum * _ramp_cap, 1.0)
 
@@ -2325,6 +2328,13 @@ def process_signals(
         _lev_int = _leverage_int(leverage)
         _min_initial = max((_base_amount / _lev_int) * _MIN_INITIAL_ENTRY_PCT, _min_trade_size_usd() / _lev_int)
         _amount = round(max(_amount, _min_initial), 2)
+
+        if not allow_new_positions:
+            action_summary["action"] = "skipped"
+            action_summary["reason"] = "fallback_llm_manage_only"
+            print(f"[paper] {underlying} {signal_type}: skipped — fallback LLM, not opening a new position")
+            actions.append(action_summary)
+            continue
 
         # ── Ramp stage tracking (stored for accumulation logic) ──────
         _ramp_stage_entry = str(rec.get("ramp_stage") or "full")

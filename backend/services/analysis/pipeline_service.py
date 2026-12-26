@@ -36,6 +36,7 @@ from services.analysis.backtest_service import BacktestService
 from services.regime import market_regime_from_price_context
 from services.risk_policy_runtime import build_crazy_ramp_context
 from database.models import ScrapedArticle
+from services import llm_provenance
 
 # Analysis lock lease duration (seconds). 10 minutes = 600 seconds.
 # This is the maximum time a single pipeline run is allowed to hold the lock.
@@ -155,6 +156,7 @@ class PipelineService:
     ) -> AsyncGenerator[Any, None]:
         """Run the full analysis pipeline as an async stream, yielding SSE events."""
         started_at = time.time()
+        llm_provenance.start()
         # ── Request setup ───────────────────────────────────────────────
         if not self.request_id:
             self.request_id = str(uuid.uuid4())
