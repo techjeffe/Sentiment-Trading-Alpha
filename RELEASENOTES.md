@@ -1,5 +1,13 @@
 # Release Notes
 
+## 🛟 Fallback models manage positions but don't open them (#142)
+
+**Why.** Local models keep your analysis private and cheap, but the machine running them isn't always free: it may be gaming, asleep or away. An OpenAI-compatible router can fail over to another machine or a hosted model so analysis keeps running. Until now STA couldn't tell, so a fallback model's signal could open a position just like your tested one.
+
+- STA reads the router's `X-LLM-Backend` / `X-LLM-Model` headers and records, per run, which backend and model answered.
+- List your trusted backends in `llm_fallback.primary_backends` or `LLM_PRIMARY_BACKENDS`. A run that used any other backend opens and adds to nothing; it still closes and manages existing positions.
+- Off by default, so nothing changes without a router that sends those headers. See "LLM Routers and Fallback Models" in REFERENCE.md.
+
 ## 🧩 New symbols get their terms generated on oMLX / OpenAI-compatible backends (#139)
 
 - Adding a symbol in Admin queues background term generation, but with the `omlx` or `openai` backend it called api.openai.com instead of your configured endpoint ("not a valid model ID"), so the symbol stayed at "no relevant articles". Term generation now uses the saved base URL, provider and backend.
