@@ -48,6 +48,7 @@ from services.data_ingestion.market_validation import MarketValidationClient
 from services.ollama import get_llm_backend_status
 from services.sentiment.engine import SentimentEngine, engine_overrides_from_config
 from services.regime import market_regime_from_price_context
+from services import llm_provenance
 from services.sentiment.prompts import (
     get_symbol_specialist_focus,
     format_symbol_specialist_context_prompt,
@@ -611,6 +612,7 @@ async def rerun_analysis_snapshot(
 
     started = time.time()
     rerun_request_id = str(uuid.uuid4())[:8]
+    llm_provenance.start()
     symbols = list(snapshot.get("symbols") or metadata.get("symbols") or [])
     prompt_overrides = snapshot.get("prompt_overrides") or {}
     posts = _restore_snapshot_posts(snapshot.get("posts") or [])
