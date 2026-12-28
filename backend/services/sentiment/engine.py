@@ -666,9 +666,15 @@ class SentimentEngine:
                 w_neut = 0.0
 
         total_w = w_bull + w_bear + w_neut
+        # Optionally measure one-sidedness over directional items only, so
+        # neutral articles do not dilute it. All-neutral input still yields 0.
+        bias_w = total_w
+        _min_directional = max(float(_ss.get("consensus_min_directional", 2)), 1e-9)
+        if _ss.get("consensus_ignore_neutral", False) and (w_bull + w_bear) >= _min_directional:
+            bias_w = w_bull + w_bear
         if consensus_inputs_present:
             if total_w > 0.0:
-                net_bias = (w_bull - w_bear) / total_w
+                net_bias = (w_bull - w_bear) / bias_w
                 if net_bias >= min_net_bias:
                     direction = "bullish"
                 elif net_bias <= -min_net_bias:

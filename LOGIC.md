@@ -44,7 +44,25 @@ When enabled (default on), the entry threshold is dynamically adjusted based on 
 - **ATR % ≥ 3.0 (high vol):** entry_threshold × 1.25 (harder to enter)
 - **ATR % ≤ 1.0 (low vol):** entry_threshold × 0.80 (easier to enter)
 
-The max ATR % across all tracked symbols is used as the trigger.
+Settings live in `logic_config.json → regime_adaptation`. With `per_symbol: true` (default in the file) each symbol's own ATR % scales only its own threshold, and a symbol with no ATR data is not scaled. With `per_symbol: false` the max ATR % across all tracked symbols scales every threshold.
+
+### Direction Filters (before the entry gate)
+
+From `logic_config.json → sentiment_scoring`:
+
+| Setting | Value | Description |
+|---|---|---|
+| `min_net_bias` | 0.40 | How one-sided the articles must be to give a direction |
+| `consensus_ignore_neutral` | true | Measure one-sidedness over bullish + bearish articles only |
+| `consensus_min_directional` | 2 | Neutrals are ignored only with at least this much bullish + bearish weight |
+| `direction_confidence_min` | 0.45 | Confidence needed for a LONG/SHORT signal |
+| `soft_directional.enabled` | true | A HOLD keeps a signed score (net bias × policy), so the entry gate decides |
+
+---
+
+## Rolling Sentiment Blend
+
+Before the entry gate, each symbol's scores are averaged with earlier runs, weighted `0.5 ^ (age / half_life_hours)`. Set in `logic_config.json → rolling_sentiment`: `half_life_hours` 0.1667 (10 minutes), `max_age_hours` 2.0, `enabled` true.
 
 ---
 

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
+from config.logic_loader import LOGIC
 from services.sentiment.engine import SentimentEngine
 from services.sentiment.prompts import (
     SYMBOL_SPECIALIST_LEAN_HEADER,
@@ -177,7 +178,9 @@ def test_compute_symbol_scores_consensus_tie_forces_hold():
     assert result["net_bias"] == 0.0
 
 
-def test_compute_symbol_scores_consensus_noisy_minority_vs_neutral_majority_holds():
+def test_compute_symbol_scores_consensus_noisy_minority_vs_neutral_majority_holds(monkeypatch):
+    # Soft direction (#144) would give this HOLD a small lean; test consensus alone.
+    monkeypatch.setitem(LOGIC["sentiment_scoring"], "soft_directional", {"enabled": False})
     result = SentimentEngine.compute_symbol_scores(
         {
             "event_type": "regulatory",
