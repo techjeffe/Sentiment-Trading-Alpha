@@ -9,6 +9,7 @@ schemas (TradingSignal) between service layers to avoid circular imports.
 from __future__ import annotations
 
 import math
+import os
 from typing import Any, Dict, List, Optional
 
 from config.logic_loader import LOGIC
@@ -158,13 +159,22 @@ class SignalService:
         # ── Regime adaptation: adjust entry threshold based on volatility ──
         _ra = self._L.get("regime_adaptation", {})
         _regime_adaptation_active = self._regime_adaptation_enabled if self._regime_adaptation_enabled is not None else _ra.get("enabled", True)
-        _regime_factor = 1.0
-        if _regime_adaptation_active:
-            _max_atr = self._max_atr_pct(symbols, price_context)
-            if _max_atr >= float(_ra.get("high_vol_atr_pct", 3.0)):
-                _regime_factor = float(_ra.get("high_vol_multiplier", 1.25))
-            elif _max_atr <= float(_ra.get("low_vol_atr_pct", 1.0)):
-                _regime_factor = float(_ra.get("low_vol_multiplier", 0.80))
+        _regime_per_symbol = bool(_ra.get("per_symbol", False))
+
+        def _regime_factor_for(atr_symbols: List[str]) -> float:
+            if not _regime_adaptation_active:
+                return 1.0
+            atr = self._max_atr_pct(atr_symbols, price_context)
+            # Per symbol, missing ATR leaves the threshold unscaled.
+            if _regime_per_symbol and atr <= 0.0:
+                return 1.0
+            if atr >= float(_ra.get("high_vol_atr_pct", 3.0)):
+                return float(_ra.get("high_vol_multiplier", 1.25))
+            if atr <= float(_ra.get("low_vol_atr_pct", 1.0)):
+                return float(_ra.get("low_vol_multiplier", 0.80))
+            return 1.0
+
+        _global_regime_factor = 1.0 if _regime_per_symbol else _regime_factor_for(symbols)
 
         # ── Per-symbol entry calibration (issue #114) ──
         # by_symbol: absolute per-symbol overrides for the entry gate (seeded from
@@ -187,8 +197,12 @@ class SignalService:
             specialist_urgency = str(result.get('urgency', 'LOW')).upper()
             previous_rec = previous_recommendations.get(sym) or {}
             previous_action = str(previous_rec.get("action", "") or "").upper().strip()
+            _regime_factor = _regime_factor_for([sym]) if _regime_per_symbol else _global_regime_factor
             sym_entry_threshold = _by_symbol_et.get(str(sym).upper(), entry_threshold) * _regime_factor
             sym_short_threshold = sym_entry_threshold * _short_mult
+            if os.getenv("VERBOSE") == "1":
+                print(f"[VERBOSE] entry gate {sym}: score={float(directional or 0.0):+.3f} "
+                      f"long>={sym_entry_threshold:.3f} short<=-{sym_short_threshold:.3f} regime_x={_regime_factor:.2f}")
 
             # ── Decay: use separate hold half-life for existing positions ──
             has_existing = bool(previous_action)

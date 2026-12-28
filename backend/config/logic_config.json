@@ -152,6 +152,15 @@
     "high_vol_atr_pct": 3.0,
     "medium_vol_atr_pct": 1.5
   },
+  "regime_adaptation": {
+    "_comment": "Scales the entry threshold by volatility (14-day ATR %). per_symbol=true uses each symbol's own ATR; false uses the highest ATR among all tracked symbols. The Admin UI regime_adaptation_enabled setting overrides 'enabled'.",
+    "enabled": true,
+    "per_symbol": true,
+    "high_vol_atr_pct": 3.0,
+    "high_vol_multiplier": 1.25,
+    "low_vol_atr_pct": 1.0,
+    "low_vol_multiplier": 0.8
+  },
   "regime_filter": {
     "_comment": "Whipsaw/regime filter for 3x leveraged ETFs (TQQQ/SQQQ/SPXL/SPXS). Regime is classified from the primary market symbols' indicators (QQQ/SPY): choppy when the 50/200 MA spread is tight (trend undefined) or ATR% is high with no trend. In a choppy regime the leverage cap is throttled to choppy_leverage_cap (2x → QLD/SSO/QID/SDS instead of 3x). 'unknown' regime (missing indicator data) fails open: no throttling. Consulted in signal_service._resolve_leverage at signal-generation time, so existing 3x positions downshift via the normal ticker-leverage-change close-and-reopen path in paper_trading.",
     "enabled": true,
@@ -269,10 +278,12 @@
     },
     "policy_min_score": 0.4,
     "policy_signal_threshold": 0.45,
-    "direction_confidence_min": 0.55,
+    "direction_confidence_min": 0.45,
+    "consensus_ignore_neutral": true,
+    "consensus_min_directional": 2,
     "directional_score_min_magnitude": 0.15,
     "soft_directional": {
-      "enabled": false,
+      "enabled": true,
       "min_magnitude": 0.05
     },
     "impact_severity_high": 0.7,
