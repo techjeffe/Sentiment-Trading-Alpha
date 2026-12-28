@@ -60,6 +60,12 @@ From `logic_config.json → sentiment_scoring`:
 
 ---
 
+## Rolling Sentiment Blend
+
+Before the entry gate, each symbol's scores are averaged with earlier runs, weighted `0.5 ^ (age / half_life_hours)`. Set in `logic_config.json → rolling_sentiment`: `half_life_hours` 0.1667 (10 minutes), `max_age_hours` 2.0, `enabled` true.
+
+---
+
 ## Signal Decay (Age-Based Score Attenuation)
 
 Directional scores are exponentially decayed based on hours elapsed since the previous analysis run:

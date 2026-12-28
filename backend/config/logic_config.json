@@ -152,6 +152,12 @@
     "high_vol_atr_pct": 3.0,
     "medium_vol_atr_pct": 1.5
   },
+  "rolling_sentiment": {
+    "_comment": "Each run's scores are averaged with earlier runs, weighted 0.5^(age / half_life_hours). Shorter half-life = faster reaction, more reversals.",
+    "enabled": true,
+    "half_life_hours": 0.1667,
+    "max_age_hours": 2.0
+  },
   "regime_adaptation": {
     "_comment": "Scales the entry threshold by volatility (14-day ATR %). per_symbol=true uses each symbol's own ATR; false uses the highest ATR among all tracked symbols. The Admin UI regime_adaptation_enabled setting overrides 'enabled'.",
     "enabled": true,
