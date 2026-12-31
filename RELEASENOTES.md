@@ -1,5 +1,13 @@
 # Release Notes
 
+## 🧮 Live realized P&L and closed trades are correct again (#146)
+
+- Closed trades could pair a buy of one stock with a sell of another, or a sell with a later buy, and the live summary only read the newest 100 fills. Buys and sells are now matched per stock in time order over the full fill history.
+- One closing order is now one trade, so win rate and trade counts differ from before.
+- A paper-trading reset now detaches old Alpaca orders. Before, reused ids linked them to new paper trades, which also affected the size of live closing orders.
+- **Upgrade note:** on first start a migration moves stale links to `alpaca_orders.legacy_paper_trade_id`. Back up your database first.
+- The non-working "Show More Older Trades" button on the live view is gone; the table already lists every closed trade.
+
 ## 🛟 Fallback models manage positions but don't open them (#142)
 
 **Why.** Local models keep your analysis private and cheap, but the machine running them isn't always free: it may be gaming, asleep or away. An OpenAI-compatible router can fail over to another machine or a hosted model so analysis keeps running. Until now STA couldn't tell, so a fallback model's signal could open a position just like your tested one.
