@@ -217,6 +217,7 @@ No more hunting for pages or encountering orphaned routes — everything is disc
 - **Equity chart with range** — 7D, 30D (default), 1Y or Max, with the open positions table directly underneath.
 - **Held shares badge** — a position marked **HELD** has shares reserved by open orders (usually a stop-loss or bracket leg). Closing it cancels those orders first, then sells.
 - **Close / Close all** — each row has **Close**. **Close all positions** (Live) cancels every open order and sells everything, behind a typed `CLOSE ALL` confirmation that is also enforced by the API.
+- **Closed trades and realized P&L** — Live matches your Alpaca fills per stock, oldest buy first, across the full history. One closing order counts as one trade. Stock splits are not adjusted for.
 - **Orders tab** — newest first, with the date and time (your local time zone) in the first column. Manual closes, including failures with Alpaca's exact reason, are logged here.
 
 ### Paper Trading Simulator
