@@ -390,6 +390,21 @@ class AlpacaBroker:
             except Exception:
                 return []
 
+    def get_all_fills(self, max_pages: int = 200) -> List[Dict[str, Any]]:
+        """Every FILL activity, following pagination. Raises if a page fails."""
+        fills: List[Dict[str, Any]] = []
+        token = ""
+        for _ in range(max_pages):
+            page = self._get(f"/v2/account/activities/FILL?page_size=100{token}")
+            if not isinstance(page, list):
+                raise ValueError("unexpected activities response")
+            fills.extend(page)
+            if len(page) < 100:
+                return fills
+            token = f"&page_token={page[-1]['id']}"
+        print(f"[alpaca] fill history truncated at {len(fills)} fills")
+        return fills
+
     def _get(self, path: str) -> Any:
         r = httpx.get(self._base + path, headers=self._headers, timeout=10)
         r.raise_for_status()
@@ -541,46 +556,15 @@ def _get_alpaca_live_recent_pnls(db, n: int) -> Optional[List[float]]:
     Only looks at fills from the last 30 days to keep the query small and
     focused on recent performance. Returns None on error (caller skips the check).
     """
-    from database.models import AlpacaOrder
+    from services.alpaca_pnl import fills_from_db, match_round_trips
 
-    _epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
     _cutoff = datetime.now(timezone.utc) - timedelta(days=30)
     try:
-        orders = (
-            db.query(AlpacaOrder)
-            .filter(
-                AlpacaOrder.trading_mode == "live",
-                AlpacaOrder.status == "filled",
-                AlpacaOrder.filled_avg_price.isnot(None),
-                AlpacaOrder.filled_qty.isnot(None),
-                AlpacaOrder.paper_trade_id.isnot(None),
-                AlpacaOrder.filled_at >= _cutoff,
-            )
-            .order_by(AlpacaOrder.filled_at.desc())
-            .limit(n * 4)  # fetch extra to account for incomplete round-trips
-            .all()
-        )
-        by_trade: Dict[int, List] = {}
-        for o in orders:
-            by_trade.setdefault(o.paper_trade_id, []).append(o)
-
-        completed: List[tuple] = []
-        for trade_orders in by_trade.values():
-            buys = [o for o in trade_orders if o.side == "buy"]
-            sells = [o for o in trade_orders if o.side == "sell"]
-            if not (buys and sells):
-                continue
-            buy = max(buys, key=lambda o: o.filled_at or _epoch)
-            sell = max(sells, key=lambda o: o.filled_at or _epoch)
-            qty = min(float(buy.filled_qty), float(sell.filled_qty))
-            if qty <= 0:
-                continue
-            pnl = (float(sell.filled_avg_price) - float(buy.filled_avg_price)) * qty
-            close_time = max(buy.filled_at or _epoch, sell.filled_at or _epoch)
-            completed.append((close_time, pnl))
-
-        completed.sort(key=lambda x: x[0], reverse=True)
-        return [pnl for _, pnl in completed[:n]]
+        recent = [
+            trade for trade in match_round_trips(fills_from_db(db))
+            if trade["closed_at"].replace(tzinfo=timezone.utc) >= _cutoff
+        ]
+        return [trade["pnl"] for trade in recent[:n]]
     except Exception as exc:
         print(f"[alpaca] could not compute live consecutive P&L: {exc}")
         return None

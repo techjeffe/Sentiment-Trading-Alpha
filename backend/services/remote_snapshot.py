@@ -54,42 +54,19 @@ def _build_live_trading_summary(db) -> Dict[str, Any]:
 
     # Realized P&L + win rate from AlpacaOrder round-trips
     try:
-        from datetime import timezone as _tz
-        _epoch = datetime(1970, 1, 1, tzinfo=_tz.utc)
-        orders = (
-            db.query(AlpacaOrder)
-            .filter(
-                AlpacaOrder.trading_mode == "live",
-                AlpacaOrder.status == "filled",
-                AlpacaOrder.filled_avg_price.isnot(None),
-                AlpacaOrder.filled_qty.isnot(None),
-                AlpacaOrder.paper_trade_id.isnot(None),
-            )
-            .all()
-        )
-        by_trade: Dict[int, list] = {}
-        for o in orders:
-            by_trade.setdefault(o.paper_trade_id, []).append(o)
+        from services.alpaca_pnl import fills_from_db, match_round_trips
 
-        realized_pnl = 0.0
-        wins = losses = open_count = 0
-        for trade_orders in by_trade.values():
-            buys = [o for o in trade_orders if o.side == "buy"]
-            sells = [o for o in trade_orders if o.side == "sell"]
-            if not (buys and sells):
-                open_count += 1
-                continue
-            buy = max(buys, key=lambda o: o.filled_at or _epoch)
-            sell = max(sells, key=lambda o: o.filled_at or _epoch)
-            qty = min(float(buy.filled_qty), float(sell.filled_qty))
-            if qty <= 0:
-                continue
-            pnl = (float(sell.filled_avg_price) - float(buy.filled_avg_price)) * qty
-            realized_pnl += pnl
-            if pnl > 0:
-                wins += 1
-            else:
-                losses += 1
+        fills = fills_from_db(db)
+        closed = match_round_trips(fills)
+        realized_pnl = sum(t["pnl"] for t in closed)
+        wins = sum(1 for t in closed if t["pnl"] > 0)
+        losses = len(closed) - wins
+        net_qty: Dict[str, float] = {}
+        for fill in fills:
+            signed = fill["qty"] if fill["side"] == "buy" else -fill["qty"]
+            net_qty[fill["symbol"]] = net_qty.get(fill["symbol"], 0.0) + signed
+        # Ignore fractional dust left behind by closes
+        open_count = sum(1 for qty in net_qty.values() if abs(qty) >= 0.00005)
 
         total = wins + losses
         result["realized_pnl"] = realized_pnl

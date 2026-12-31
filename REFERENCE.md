@@ -282,6 +282,8 @@ The backend runs `migrate.py` automatically on every startup. This table is for 
 | `edgar_filings_material_8k_items` | `app_config` | `NULL` | EDGAR material 8-K items override |
 | `alpaca_orders` | table | — | Full audit log of every Alpaca order attempt |
 
+Realized live P&L (summary, closed trades, Telegram snapshot, loss streak) comes from `services/alpaca_pnl.py`: FIFO per symbol in time order, one closed trade per closing order, never paired by `paper_trade_id`. Stock splits are not adjusted for. A paper-trading reset moves `paper_trade_id` to `legacy_paper_trade_id`, because SQLite reuses the ids.
+
 To run the migration manually:
 
 ```powershell

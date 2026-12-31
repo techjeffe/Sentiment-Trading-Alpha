@@ -491,6 +491,7 @@ class AlpacaOrder(Base):
 
     id                = Column(Integer,  primary_key=True)
     paper_trade_id    = Column(Integer,  ForeignKey("paper_trades.id"), nullable=True, index=True)
+    legacy_paper_trade_id = Column(Integer, nullable=True)  # link detached because the paper trade was reset
     alpaca_order_id   = Column(String(64),  nullable=True,  index=True)
     client_order_id   = Column(String(128), nullable=True,  unique=True)
     symbol            = Column(String(20),  nullable=False)
