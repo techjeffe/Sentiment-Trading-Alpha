@@ -526,11 +526,6 @@ function TradingPageContent() {
     const [olderTradesLoadingFirst, setOlderTradesLoadingFirst] = useState(false);
 
     // Live closed trades pagination (older trades beyond the initial 4-day window)
-    const [liveOlderTrades, setLiveOlderTrades] = useState<ClosedTrade[]>([]);
-    const [liveOlderTradesOffset, setLiveOlderTradesOffset] = useState(0);
-    const [loadingLiveOlder, setLoadingLiveOlder] = useState(false);
-    const [liveTotalOlderAvailable, setLiveTotalOlderAvailable] = useState<number | null>(null);
-    const [liveOlderTradesLoadingFirst, setLiveOlderTradesLoadingFirst] = useState(false);
 
     const loadOlderTrades = useCallback(async () => {
         try {
@@ -557,31 +552,6 @@ function TradingPageContent() {
             setLoadingOlder(false);
         }
     }, [olderTradesOffset]);
-
-    const loadLiveOlderTrades = useCallback(async () => {
-        try {
-            setLiveOlderTradesLoadingFirst(true);
-            setLoadingLiveOlder(true);
-            const res = await fetch(
-                `/api/alpaca/closed-trades?offset=${liveOlderTradesOffset}&limit=20`,
-                { cache: "no-store" }
-            );
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const json = await res.json();
-            const trades: ClosedTrade[] = json.closed_trades || [];
-            if (trades.length > 0) {
-                setLiveOlderTrades(prev => [...prev, ...trades]);
-                setLiveTotalOlderAvailable(json.total_available ?? null);
-                setLiveOlderTradesOffset(prev => prev + 20);
-            }
-            setLiveOlderTradesLoadingFirst(false);
-        } catch (e) {
-            console.error("Failed to load older live closed trades:", e);
-            setLiveOlderTradesLoadingFirst(false);
-        } finally {
-            setLoadingLiveOlder(false);
-        }
-    }, [liveOlderTradesOffset]);
 
     const load = useCallback(async () => {
         try {
@@ -1333,27 +1303,6 @@ function TradingPageContent() {
                                     ) : (
                                         <div className="px-5 py-6 flex items-center gap-3 text-slate-400 text-sm">
                                             <Minus size={16} /> No closed live trades yet
-                                        </div>
-                                    )}
-                                    {/* Show More button for older live trades */}
-                                    {liveClosedRows.length > 0 && !liveOlderTradesLoadingFirst && (
-                                        <div className="px-5 py-4 border-t border-white/6 flex justify-center">
-                                            <button
-                                                type="button"
-                                                onClick={loadLiveOlderTrades}
-                                                disabled={loadingLiveOlder}
-                                                className="inline-flex items-center gap-2 rounded-lg border border-rose-700/40 bg-rose-900/20 px-4 py-2 text-xs font-medium text-rose-300 hover:text-rose-100 hover:bg-rose-800/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                            >
-                                                {loadingLiveOlder ? (
-                                                    <>
-                                                        <RefreshCw size={12} className="animate-spin" /> Loading...
-                                                    </>
-                                                ) : (
-                                                    <>
-                                                        Show More Older Trades
-                                                    </>
-                                                )}
-                                            </button>
                                         </div>
                                     )}
                                 </div>

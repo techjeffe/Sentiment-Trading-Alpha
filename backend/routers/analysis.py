@@ -1650,7 +1650,15 @@ async def reset_paper_trading(
     _admin: None = Depends(require_admin_token),
     db: Session = Depends(get_db),
 ):
-    from database.models import PaperTrade
+    from database.models import AlpacaOrder, PaperTrade
+    # SQLite reuses ids after this, so detach the order log from the old trades
+    db.query(AlpacaOrder).filter(AlpacaOrder.paper_trade_id.isnot(None)).update(
+        {
+            AlpacaOrder.legacy_paper_trade_id: AlpacaOrder.paper_trade_id,
+            AlpacaOrder.paper_trade_id: None,
+        },
+        synchronize_session=False,
+    )
     deleted = db.query(PaperTrade).delete()
     db.commit()
     return {"deleted": deleted, "message": "Paper trading history cleared"}

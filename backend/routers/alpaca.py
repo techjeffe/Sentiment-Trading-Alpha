@@ -17,6 +17,7 @@ from services.alpaca_broker import (
     get_broker_from_keychain,
     poll_unfilled_orders,
 )
+from services.alpaca_pnl import fills_from_activities, fills_from_db, match_round_trips
 from services.app_config import get_or_create_app_config, update_app_config
 from services.secret_store import (
     clear_alpaca_secrets,
@@ -492,6 +493,18 @@ async def get_account_activities(
         raise HTTPException(status_code=502, detail=str(exc))
 
 
+def _closed_trade_payload(trade: Dict[str, Any]) -> Dict[str, Any]:
+    closed_at = trade["closed_at"]
+    return {
+        "symbol": trade["symbol"],
+        "buy_price": round(trade["buy_price"], 6),
+        "sell_price": round(trade["sell_price"], 6),
+        "qty": trade["qty"],
+        "pnl": round(trade["pnl"], 4),
+        "closed_at": closed_at if isinstance(closed_at, str) else closed_at.isoformat(),
+    }
+
+
 # ── Live summary (computed server-side from Alpaca API) ───────────────────────
 
 @router.get("/live-summary")
@@ -579,143 +592,24 @@ async def get_alpaca_live_summary(
             "side": side,
         })
 
-    # 3. Try to get fill activities from Alpaca API (authoritative source)
-    activities: list = []
+    # 3. Match round trips: Alpaca fill history (authoritative), else the order log
+    closed: list = []
     try:
-        activities = broker.get_account_activities(activity_type="FILL", limit=500)
-        if not isinstance(activities, list):
-            activities = []
+        closed = match_round_trips(fills_from_activities(broker.get_all_fills()))
     except Exception as exc:
         print(f"[alpaca] live-summary: activities API failed, falling back to DB: {exc}")
-        activities = []
-
-    realized_pnl = 0.0
-    wins = 0
-    losses = 0
-    closed_trades_list = []
-
-    if activities:
-        # Compute realized P&L from fill activities (Alpaca API)
-        fills_by_symbol: Dict[str, List[Dict[str, Any]]] = {}
-        for act in activities:
-            if not isinstance(act, dict):
-                continue
-            symbol = str(act.get("symbol", "") or "").upper().strip()
-            if not symbol:
-                continue
-            side = str(act.get("side", "") or "").lower().strip()
-            if side not in ("buy", "sell"):
-                continue
-            fills_by_symbol.setdefault(symbol, []).append({
-                "side": side,
-                "qty": _to_float(act.get("qty")),
-                "price": _to_float(act.get("price")),
-                "transaction_time": act.get("transaction_time", ""),
-            })
-
-        for symbol in fills_by_symbol:
-            fills_by_symbol[symbol].sort(key=lambda f: f["transaction_time"])
-
-        for symbol, fills in fills_by_symbol.items():
-            buys = [f for f in fills if f["side"] == "buy"]
-            sells = [f for f in fills if f["side"] == "sell"]
-
-            buy_idx = 0
-            sell_idx = 0
-            while buy_idx < len(buys) and sell_idx < len(sells):
-                buy = buys[buy_idx]
-                sell = sells[sell_idx]
-                matched_qty = min(buy["qty"], sell["qty"])
-                if matched_qty <= 0:
-                    if buy["qty"] <= 0:
-                        buy_idx += 1
-                    if sell["qty"] <= 0:
-                        sell_idx += 1
-                    continue
-
-                pnl = (sell["price"] - buy["price"]) * matched_qty
-                realized_pnl += pnl
-                if pnl > 0:
-                    wins += 1
-                else:
-                    losses += 1
-
-                closed_trades_list.append({
-                    "symbol": symbol,
-                    "buy_price": buy["price"],
-                    "sell_price": sell["price"],
-                    "qty": matched_qty,
-                    "pnl": round(pnl, 4),
-                    "closed_at": sell["transaction_time"],
-                })
-
-                buys[buy_idx]["qty"] -= matched_qty
-                sells[sell_idx]["qty"] -= matched_qty
-
-                if buys[buy_idx]["qty"] <= 0:
-                    buy_idx += 1
-                if sells[sell_idx]["qty"] <= 0:
-                    sell_idx += 1
-    else:
-        # Fallback: compute realized P&L from alpaca_orders table
         try:
-            from database.models import AlpacaOrder
-            from datetime import timezone
+            closed = match_round_trips(fills_from_db(db))
+        except Exception as db_exc:
+            print(f"[alpaca] live-summary: DB fallback failed: {db_exc}")
 
-            live_orders = (
-                db.query(AlpacaOrder)
-                .filter(
-                    AlpacaOrder.trading_mode == "live",
-                    AlpacaOrder.status == "filled",
-                    AlpacaOrder.filled_avg_price.isnot(None),
-                    AlpacaOrder.filled_qty.isnot(None),
-                )
-                .all()
-            )
-
-            by_trade: Dict[int, List] = {}
-            for o in live_orders:
-                ptid = o.paper_trade_id
-                if ptid is None:
-                    continue
-                by_trade.setdefault(ptid, []).append(o)
-
-            _epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
-            for trade_orders in by_trade.values():
-                buys = [o for o in trade_orders if o.side == "buy"]
-                sells = [o for o in trade_orders if o.side == "sell"]
-                if not buys or not sells:
-                    continue
-                buy = max(buys, key=lambda o: o.filled_at or _epoch)
-                sell = max(sells, key=lambda o: o.filled_at or _epoch)
-                if not buy.filled_avg_price or not sell.filled_avg_price:
-                    continue
-                qty = min(_to_float(buy.filled_qty), _to_float(sell.filled_qty))
-                if qty <= 0:
-                    continue
-                pnl = (float(sell.filled_avg_price) - float(buy.filled_avg_price)) * qty
-                realized_pnl += pnl
-                if pnl > 0:
-                    wins += 1
-                else:
-                    losses += 1
-                closed_at_str = sell.filled_at.isoformat() if sell.filled_at else ""
-                closed_trades_list.append({
-                    "symbol": buy.symbol,
-                    "buy_price": float(buy.filled_avg_price),
-                    "sell_price": float(sell.filled_avg_price),
-                    "qty": qty,
-                    "pnl": round(pnl, 4),
-                    "closed_at": closed_at_str,
-                })
-        except Exception as exc:
-            print(f"[alpaca] live-summary: DB fallback failed: {exc}")
+    realized_pnl = sum(t["pnl"] for t in closed)
+    wins = sum(1 for t in closed if t["pnl"] > 0)
+    losses = len(closed) - wins
+    closed_trades_list = [_closed_trade_payload(t) for t in closed]
 
     total_trades = wins + losses
     win_rate = (wins / total_trades * 100) if total_trades > 0 else 0.0
-
-    # Sort closed trades newest first
-    closed_trades_list.sort(key=lambda t: t["closed_at"], reverse=True)
 
     return {
         "account": {
@@ -749,69 +643,20 @@ async def get_paginated_alpaca_closed_trades(
     db: Session = Depends(get_db),
 ):
     """Return older Alpaca closed trades for pagination. Trades older than those returned by /live-summary."""
-    from database.models import AlpacaOrder
     from datetime import timedelta, timezone
 
-    now_utc = datetime.now(timezone.utc)
-    cutoff_date = now_utc - timedelta(days=4)
-    _epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=4)
 
-    # Fetch all filled live orders older than 4 days
-    all_old_orders = (
-        db.query(AlpacaOrder)
-        .filter(
-            AlpacaOrder.trading_mode == "live",
-            AlpacaOrder.status == "filled",
-            AlpacaOrder.filled_avg_price.isnot(None),
-            AlpacaOrder.filled_qty.isnot(None),
-            AlpacaOrder.filled_at.isnot(None),
-            AlpacaOrder.filled_at < cutoff_date,
-        )
-        .order_by(AlpacaOrder.filled_at.desc())
-        .all()
-    )
-
-    # Group by paper_trade_id to match buy/sell for round-trip P&L
-    by_trade: Dict[int, List] = {}
-    for o in all_old_orders:
-        ptid = o.paper_trade_id
-        if ptid is not None:
-            by_trade.setdefault(ptid, []).append(o)
-
-    # Count completed round-trips (must have both buy and sell)
-    round_trip_count = sum(1 for orders in by_trade.values() if any(o.side == "buy" for o in orders) and any(o.side == "sell" for o in orders))
-
-    # Build closed trades list
-    closed_trades = []
-    for trade_orders in by_trade.values():
-        buys = [o for o in trade_orders if o.side == "buy"]
-        sells = [o for o in trade_orders if o.side == "sell"]
-        if not buys or not sells:
-            continue
-        buy = max(buys, key=lambda o: o.filled_at or _epoch)
-        sell = max(sells, key=lambda o: o.filled_at or _epoch)
-        if not buy.filled_avg_price or not sell.filled_avg_price:
-            continue
-        qty = min(float(buy.filled_qty or 0), float(sell.filled_qty or 0))
-        if qty <= 0:
-            continue
-        pnl = (float(sell.filled_avg_price) - float(buy.filled_avg_price)) * qty
-        closed_trades.append({
-            "id": buy.id,
-            "symbol": buy.symbol,
-            "buy_price": float(buy.filled_avg_price),
-            "sell_price": float(sell.filled_avg_price),
-            "qty": qty,
-            "pnl": round(pnl, 4),
-            "closed_at": sell.filled_at.isoformat() if sell.filled_at else None,
-        })
-
-    # Sort newest first
-    closed_trades.sort(key=lambda t: t["closed_at"] or "", reverse=True)
+    # Match over the full history first, so a recent buy/old sell is never split
+    closed_trades = [
+        {"id": t["order_id"], **_closed_trade_payload(t)}
+        for t in match_round_trips(fills_from_db(db))
+        if t["closed_at"].replace(tzinfo=timezone.utc) < cutoff
+    ]
 
     return {
         "closed_trades": closed_trades[offset:offset + limit],
-        "total_available": round_trip_count,
+        "total_available": len(closed_trades),
         "offset": offset,
         "limit": limit,
     }

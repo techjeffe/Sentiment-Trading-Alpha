@@ -459,6 +459,25 @@ def migrate():
                     conn.exec_driver_sql(f"ALTER TABLE alpaca_orders ADD COLUMN {column_name} {column_type} NOT NULL DEFAULT {default_value}")
                     conn.commit()
 
+        # Detach orders from paper trades that were reset (ids get reused). An
+        # order cannot predate its trade, so such a link is stale.
+        ao_cols = [row[1] for row in conn.execute(text("PRAGMA table_info(alpaca_orders)")).fetchall()]
+        if "legacy_paper_trade_id" not in ao_cols:
+            print("Adding legacy_paper_trade_id to alpaca_orders...")
+            conn.exec_driver_sql("ALTER TABLE alpaca_orders ADD COLUMN legacy_paper_trade_id INTEGER")
+            if conn.execute(text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_trades'")).fetchone():
+                unlinked = conn.exec_driver_sql("""
+                    UPDATE alpaca_orders
+                    SET legacy_paper_trade_id = paper_trade_id, paper_trade_id = NULL
+                    WHERE paper_trade_id IS NOT NULL AND NOT EXISTS (
+                        SELECT 1 FROM paper_trades p
+                        WHERE p.id = alpaca_orders.paper_trade_id
+                          AND julianday(alpaca_orders.created_at) >= julianday(p.entered_at) - 300.0 / 86400
+                    )
+                """).rowcount
+                print(f"Detached {unlinked} alpaca_orders rows from reset paper trades.")
+            conn.commit()
+
         # ── alpaca_dispatch_errors table ────────────────────────────────────
         if "alpaca_dispatch_errors" not in tables:
             print("Creating alpaca_dispatch_errors table...")
